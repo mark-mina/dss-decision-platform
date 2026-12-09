@@ -1,0 +1,1059 @@
+import streamlit as st
+import numpy as np
+import pandas as pd
+import plotly.express as px
+import plotly.graph_objects as go
+
+from engine import (
+    calculate_decision_tree,
+    calculate_ahp,
+    calculate_topsis,
+)
+
+st.set_page_config(
+    page_title="Dynamic DSS Platform | PayFlow Case Study",
+    page_icon="📊",
+    layout="wide",
+)
+
+
+# ==============================================================================
+# PRESET CONFIGURATIONS (DEFAULT = PAYFLOW)
+# ==============================================================================
+def load_preset(preset_name: str):
+    if preset_name == "PayFlow (Default Project Case)":
+        st.session_state.company_name = "PayFlow"
+        st.session_state.problem_statement = (
+            "Select one cloud hosting architecture from three candidates to handle peak payday "
+            "and holiday traffic surges while minimizing total cost, reducing latency, and enforcing strict financial data security."
+        )
+        st.session_state.currency_unit = "$M"
+        st.session_state.sync_alts = True
+        st.session_state.include_do_nothing = True
+        st.session_state.do_nothing_payoff = 0.0
+
+        # Decision Tree State
+        st.session_state.dt_alternatives = [
+            "Dedicated Data Center",
+            "Hybrid Cloud (AWS + Edge)",
+            "Managed Private Cloud",
+        ]
+        st.session_state.dt_scenarios = ["High Surge", "Normal Traffic"]
+        st.session_state.dt_probabilities = [0.65, 0.35]
+        st.session_state.dt_option_costs = [14.0, 9.0, 6.0]
+        st.session_state.dt_payoffs = np.array([
+            [40.0, 22.0],
+            [30.0, 23.0],
+            [21.0, 20.0],
+        ], dtype=float)
+
+        # AHP & TOPSIS State
+        st.session_state.mcda_alternatives = [
+            "Dedicated Data Center",
+            "Hybrid Cloud (AWS + Edge)",
+            "Managed Private Cloud",
+        ]
+        st.session_state.criteria = [
+            "Total Cost ($M)",
+            "Latency (ms)",
+            "Security (1-10)",
+            "Scalability (1-10)",
+        ]
+        st.session_state.criteria_types = ["Cost", "Cost", "Benefit", "Benefit"]
+        st.session_state.ahp_matrix = np.array([
+            [1.0,   2.0,   3.0,   4.0],
+            [0.5,   1.0,   2.0,   3.0],
+            [1/3.0, 0.5,   1.0,   2.0],
+            [0.25,  1/3.0, 0.5,   1.0],
+        ], dtype=float)
+        st.session_state.topsis_matrix = np.array([
+            [14.0, 12.0, 9.0, 6.0],
+            [9.0,  22.0, 8.0, 9.0],
+            [6.0,  28.0, 8.0, 7.0],
+        ], dtype=float)
+
+    elif preset_name == "Blank Custom Problem":
+        st.session_state.company_name = "New Organization"
+        st.session_state.problem_statement = "Define your custom managerial decision problem here."
+        st.session_state.currency_unit = "$"
+        st.session_state.sync_alts = True
+        st.session_state.include_do_nothing = True
+        st.session_state.do_nothing_payoff = 0.0
+
+        st.session_state.dt_alternatives = ["Option A", "Option B", "Option C"]
+        st.session_state.dt_scenarios = ["High Demand", "Normal Demand"]
+        st.session_state.dt_probabilities = [0.50, 0.50]
+        st.session_state.dt_option_costs = [10.0, 15.0, 8.0]
+        st.session_state.dt_payoffs = np.array([
+            [30.0, 12.0],
+            [40.0, 10.0],
+            [22.0, 14.0],
+        ], dtype=float)
+
+        st.session_state.mcda_alternatives = ["Option A", "Option B", "Option C"]
+        st.session_state.criteria = ["Criterion 1", "Criterion 2", "Criterion 3"]
+        st.session_state.criteria_types = ["Cost", "Benefit", "Benefit"]
+        st.session_state.ahp_matrix = np.ones((3, 3), dtype=float)
+        st.session_state.topsis_matrix = np.array([
+            [10.0, 8.0, 7.0],
+            [15.0, 9.0, 9.0],
+            [8.0,  6.0, 6.0],
+        ], dtype=float)
+
+
+if "initialized" not in st.session_state:
+    load_preset("PayFlow (Default Project Case)")
+    st.session_state.initialized = True
+
+
+# ==============================================================================
+# INDEPENDENT STRUCTURE HELPER FUNCTIONS
+# ==============================================================================
+def add_dt_alternative(name: str):
+    label = name.strip() or f"DT Option {len(st.session_state.dt_alternatives) + 1}"
+    st.session_state.dt_alternatives.append(label)
+    st.session_state.dt_option_costs.append(10.0)
+    num_scen = len(st.session_state.dt_scenarios)
+    st.session_state.dt_payoffs = np.vstack([st.session_state.dt_payoffs, np.full((1, num_scen), 20.0)])
+    if st.session_state.sync_alts:
+        st.session_state.mcda_alternatives.append(label)
+        num_crit = len(st.session_state.criteria)
+        st.session_state.topsis_matrix = np.vstack([st.session_state.topsis_matrix, np.full((1, num_crit), 5.0)])
+
+
+def remove_dt_alternative(idx: int):
+    if len(st.session_state.dt_alternatives) <= 2:
+        st.warning("At least 2 alternatives are required.")
+        return
+    st.session_state.dt_alternatives.pop(idx)
+    st.session_state.dt_option_costs.pop(idx)
+    st.session_state.dt_payoffs = np.delete(st.session_state.dt_payoffs, idx, axis=0)
+    if st.session_state.sync_alts:
+        # When sync is enabled, lists are guaranteed identical in count and order
+        st.session_state.mcda_alternatives.pop(idx)
+        st.session_state.topsis_matrix = np.delete(st.session_state.topsis_matrix, idx, axis=0)
+
+
+def add_dt_scenario(name: str):
+    label = name.strip() or f"Scenario {len(st.session_state.dt_scenarios) + 1}"
+    st.session_state.dt_scenarios.append(label)
+    st.session_state.dt_probabilities.append(0.0)
+    m = len(st.session_state.dt_alternatives)
+    st.session_state.dt_payoffs = np.hstack([st.session_state.dt_payoffs, np.full((m, 1), 15.0)])
+
+
+def remove_dt_scenario(idx: int):
+    if len(st.session_state.dt_scenarios) <= 1:
+        st.warning("At least 1 scenario is required.")
+        return
+    st.session_state.dt_scenarios.pop(idx)
+    st.session_state.dt_probabilities.pop(idx)
+    st.session_state.dt_payoffs = np.delete(st.session_state.dt_payoffs, idx, axis=1)
+
+
+def add_mcda_alternative(name: str):
+    label = name.strip() or f"Alternative {len(st.session_state.mcda_alternatives) + 1}"
+    st.session_state.mcda_alternatives.append(label)
+    num_crit = len(st.session_state.criteria)
+    st.session_state.topsis_matrix = np.vstack([st.session_state.topsis_matrix, np.full((1, num_crit), 5.0)])
+    if st.session_state.sync_alts:
+        st.session_state.dt_alternatives.append(label)
+        st.session_state.dt_option_costs.append(10.0)
+        num_scen = len(st.session_state.dt_scenarios)
+        st.session_state.dt_payoffs = np.vstack([st.session_state.dt_payoffs, np.full((1, num_scen), 20.0)])
+
+
+# Import pure synchronization helpers
+from sync_helpers import sync_rename_alternatives
+
+
+def remove_mcda_alternative(idx: int):
+    if len(st.session_state.mcda_alternatives) <= 2:
+        st.warning("At least 2 alternatives are required.")
+        return
+    st.session_state.mcda_alternatives.pop(idx)
+    st.session_state.topsis_matrix = np.delete(st.session_state.topsis_matrix, idx, axis=0)
+    if st.session_state.sync_alts:
+        # When sync is enabled, lists are guaranteed identical in count and order
+        st.session_state.dt_alternatives.pop(idx)
+        st.session_state.dt_option_costs.pop(idx)
+        st.session_state.dt_payoffs = np.delete(st.session_state.dt_payoffs, idx, axis=0)
+
+
+def add_criterion(name: str, c_type: str):
+    label = name.strip() or f"Criterion {len(st.session_state.criteria) + 1}"
+    st.session_state.criteria.append(label)
+    st.session_state.criteria_types.append(c_type)
+
+    n = st.session_state.ahp_matrix.shape[0]
+    new_ahp = np.ones((n + 1, n + 1), dtype=float)
+    new_ahp[:n, :n] = st.session_state.ahp_matrix
+    st.session_state.ahp_matrix = new_ahp
+
+    m = len(st.session_state.mcda_alternatives)
+    st.session_state.topsis_matrix = np.hstack([st.session_state.topsis_matrix, np.full((m, 1), 5.0)])
+
+
+def remove_criterion(idx: int):
+    if len(st.session_state.criteria) <= 2:
+        st.warning("At least 2 criteria are required for AHP & TOPSIS.")
+        return
+    st.session_state.criteria.pop(idx)
+    st.session_state.criteria_types.pop(idx)
+    st.session_state.ahp_matrix = np.delete(
+        np.delete(st.session_state.ahp_matrix, idx, axis=0), idx, axis=1
+    )
+    st.session_state.topsis_matrix = np.delete(st.session_state.topsis_matrix, idx, axis=1)
+
+
+# ==============================================================================
+# SIDEBAR: PRESETS & TECHNIQUE SELECTION
+# ==============================================================================
+with st.sidebar:
+    st.header("⚙️ DSS Control Panel")
+    selected_preset = st.selectbox(
+        "Case Study / Template",
+        [
+            "PayFlow (Default Project Case)",
+            "Blank Custom Problem",
+        ],
+        index=0,
+    )
+    if st.button("Load / Reset Case", use_container_width=True):
+        load_preset(selected_preset)
+        st.rerun()
+
+    st.divider()
+    st.subheader("Active Decision Techniques")
+    use_dt = st.checkbox("1. Decision Tree (EMV / Net Gain)", value=True)
+    use_ahp = st.checkbox("2. AHP (Criteria Weighting)", value=True)
+    use_topsis = st.checkbox("3. TOPSIS (Multi-Criteria Ranking)", value=True)
+
+    if not (use_dt or use_ahp or use_topsis):
+        st.error("Select at least one technique.")
+
+    st.divider()
+    # Sync toggle with validation
+    desired_sync = st.toggle(
+        "Link Alternative Rows Between DT & TOPSIS",
+        value=st.session_state.sync_alts,
+        help="Keep ON when both models evaluate the same alternatives; turn OFF to customize DT rows and TOPSIS rows independently.",
+    )
+    if desired_sync != st.session_state.sync_alts:
+        if desired_sync:
+            # Can only enable sync if lists are identical in count, order, and names
+            dt_alts = st.session_state.dt_alternatives
+            mcda_alts = st.session_state.mcda_alternatives
+            if dt_alts == mcda_alts:
+                st.session_state.sync_alts = True
+            else:
+                st.error(
+                    "Cannot enable synchronization: Decision Tree and TOPSIS alternative lists "
+                    "must have identical counts, order, and names. "
+                    f"DT: {dt_alts} | TOPSIS: {mcda_alts}"
+                )
+                # Toggle stays at current value (False)
+        else:
+            st.session_state.sync_alts = False
+
+
+# ==============================================================================
+# MAIN HEADER
+# ==============================================================================
+st.title("📊 Interactive Decision Support System (DSS)")
+st.markdown(
+    f"**Organization:** `{st.session_state.company_name}` | "
+    "**Methods:** Decision Tree (Expected Value), Analytical Hierarchy Process (AHP), & TOPSIS"
+)
+
+tab_a, tab_b, tab_c, tab_d = st.tabs([
+    "A. Problem Definition",
+    "B. Data Input & Structure",
+    "C. Step-by-Step Calculations",
+    "D. Results & Recommendation",
+])
+
+# ==============================================================================
+# SECTION A: PROBLEM DEFINITION
+# ==============================================================================
+with tab_a:
+    st.header("A. Problem Definition & Independent Model Structures")
+    col1, col2 = st.columns([2.2, 1])
+    with col1:
+        st.session_state.company_name = st.text_input(
+            "Company / Organization Name", value=st.session_state.company_name
+        )
+        st.session_state.problem_statement = st.text_area(
+            "Business Problem Statement", value=st.session_state.problem_statement, height=90
+        )
+    with col2:
+        st.session_state.currency_unit = st.text_input(
+            "Financial Unit (e.g., $M, M EGP)", value=st.session_state.currency_unit
+        )
+        st.metric("Decision Tree Alternatives", len(st.session_state.dt_alternatives))
+        st.metric("AHP / TOPSIS Criteria", len(st.session_state.criteria))
+
+    st.divider()
+    box_dt, box_mcda = st.columns(2)
+
+    # --------------------------------------------------------------------------
+    # CARD 1: DECISION TREE STRUCTURE
+    # --------------------------------------------------------------------------
+    with box_dt:
+        with st.container(border=True):
+            st.subheader("🌳 1. Decision Tree Structure")
+            st.caption("Customize Decision Tree rows (alternatives) and columns (states of nature).")
+
+            dn_c1, dn_c2 = st.columns([1.6, 1])
+            st.session_state.include_do_nothing = dn_c1.checkbox(
+                "Include 'Do Nothing' Baseline Branch",
+                value=st.session_state.include_do_nothing,
+                help="Adds a direct 'Do Nothing' option from the decision node (Cost = 0). Automatically wins if all active options have negative Net Gain.",
+            )
+            if st.session_state.include_do_nothing:
+                st.session_state.do_nothing_payoff = dn_c2.number_input(
+                    f"Do Nothing Net ({st.session_state.currency_unit})",
+                    value=float(st.session_state.do_nothing_payoff),
+                    step=1.0,
+                    label_visibility="collapsed",
+                )
+
+            st.markdown("**A. Decision Tree Rows (Alternatives)**")
+            for i, alt in enumerate(st.session_state.dt_alternatives):
+                c_name, c_del = st.columns([4.5, 1])
+                new_alt = c_name.text_input(
+                    f"DT Alt {i+1}", value=alt, key=f"dt_alt_name_{i}", label_visibility="collapsed"
+                )
+                # Rename with sync validation using shared helper
+                if st.session_state.sync_alts:
+                    success, err, dt_updated, mcda_updated = sync_rename_alternatives(
+                        st.session_state.dt_alternatives,
+                        st.session_state.mcda_alternatives,
+                        i,
+                        new_alt
+                    )
+                    if success:
+                        st.session_state.dt_alternatives = dt_updated
+                        st.session_state.mcda_alternatives = mcda_updated
+                    else:
+                        st.error(f"Sync error: {err}")
+                else:
+                    st.session_state.dt_alternatives[i] = new_alt
+
+                if c_del.button("🗑️", key=f"del_dt_alt_{i}", help="Remove DT Row"):
+                    remove_dt_alternative(i)
+                    st.rerun()
+
+            add_da1, add_da2 = st.columns([3, 1.2])
+            new_dt_alt = add_da1.text_input("New DT Alt", placeholder="Add Decision Tree row...", label_visibility="collapsed")
+            if add_da2.button("➕ Row", key="btn_add_dt_alt", use_container_width=True):
+                add_dt_alternative(new_dt_alt)
+                st.rerun()
+
+            st.divider()
+            st.markdown("**B. Decision Tree Columns (Scenarios / States of Nature)**")
+            for s_idx, scen in enumerate(st.session_state.dt_scenarios):
+                s_name_col, s_del_col = st.columns([4.5, 1])
+                new_scen = s_name_col.text_input(
+                    f"DT Scenario {s_idx+1}", value=scen, key=f"dt_scen_name_{s_idx}", label_visibility="collapsed"
+                )
+                st.session_state.dt_scenarios[s_idx] = new_scen
+                if s_del_col.button("🗑️", key=f"del_dt_scen_{s_idx}", help="Remove Scenario Column"):
+                    remove_dt_scenario(s_idx)
+                    st.rerun()
+
+            add_ds1, add_ds2 = st.columns([3, 1.2])
+            new_dt_scen = add_ds1.text_input("New Scenario", placeholder="Add Scenario column...", label_visibility="collapsed")
+            if add_ds2.button("➕ Col", key="btn_add_dt_scen", use_container_width=True):
+                add_dt_scenario(new_dt_scen)
+                st.rerun()
+
+    # --------------------------------------------------------------------------
+    # CARD 2: AHP & TOPSIS STRUCTURE
+    # --------------------------------------------------------------------------
+    with box_mcda:
+        with st.container(border=True):
+            st.subheader("⚖️ 2. AHP & TOPSIS Structure")
+            st.caption("Customize AHP pairwise matrix & TOPSIS rows/columns without affecting the Decision Tree.")
+
+            st.markdown("**A. TOPSIS Rows (Alternatives)**")
+            for i, alt in enumerate(st.session_state.mcda_alternatives):
+                c_name, c_del = st.columns([4.5, 1])
+                new_alt = c_name.text_input(
+                    f"MCDA Alt {i+1}",
+                    value=alt,
+                    key=f"mcda_alt_name_{i}",
+                    label_visibility="collapsed",
+                    disabled=st.session_state.sync_alts,
+                )
+                if not st.session_state.sync_alts:
+                    st.session_state.mcda_alternatives[i] = new_alt
+
+                if c_del.button("🗑️", key=f"del_mcda_alt_{i}", help="Remove TOPSIS Row"):
+                    remove_mcda_alternative(i)
+                    st.rerun()
+
+            if not st.session_state.sync_alts:
+                add_ma1, add_ma2 = st.columns([3, 1.2])
+                new_mcda_alt = add_ma1.text_input("New TOPSIS Alt", placeholder="Add TOPSIS row...", label_visibility="collapsed")
+                if add_ma2.button("➕ Row", key="btn_add_mcda_alt", use_container_width=True):
+                    add_mcda_alternative(new_mcda_alt)
+                    st.rerun()
+            else:
+                st.caption("ℹ️ Row names are linked to Decision Tree alternatives (toggle off in sidebar to decouple).")
+
+            st.divider()
+            st.markdown("**B. AHP & TOPSIS Columns (Evaluation Criteria)**")
+            for j, crit in enumerate(st.session_state.criteria):
+                c_name, c_type, c_del = st.columns([3, 1.8, 1])
+                new_crit = c_name.text_input(
+                    f"Criterion {j+1}", value=crit, key=f"crit_rename_{j}", label_visibility="collapsed"
+                )
+                st.session_state.criteria[j] = new_crit
+
+                current_type = st.session_state.criteria_types[j]
+                new_type = c_type.selectbox(
+                    f"Type {j+1}",
+                    ["Cost", "Benefit"],
+                    index=0 if current_type == "Cost" else 1,
+                    key=f"crit_type_{j}",
+                    label_visibility="collapsed",
+                )
+                st.session_state.criteria_types[j] = new_type
+
+                if c_del.button("🗑️", key=f"del_crit_{j}", help="Remove Criterion"):
+                    remove_criterion(j)
+                    st.rerun()
+
+            add_cr1, add_cr2, add_cr3 = st.columns([2.5, 1.5, 1.2])
+            new_crit_input = add_cr1.text_input("New Criterion", placeholder="Add Criterion...", label_visibility="collapsed")
+            new_crit_type = add_cr2.selectbox("New Type", ["Cost", "Benefit"], label_visibility="collapsed")
+            if add_cr3.button("➕ Col", key="btn_add_crit", use_container_width=True):
+                add_criterion(new_crit_input, new_crit_type)
+                st.rerun()
+
+
+# ==============================================================================
+# SECTION B: DATA INPUT
+# ==============================================================================
+with tab_b:
+    st.header("B. Interactive Data Input")
+    st.info("Edit any number directly inside the tables below. All matrices and rankings recalculate automatically.")
+
+    dt_schema_key = f"dt_{'_'.join(st.session_state.dt_alternatives)}_{'_'.join(st.session_state.dt_scenarios)}"
+    ahp_schema_key = f"ahp_{'_'.join(st.session_state.criteria)}"
+    topsis_schema_key = f"topsis_{'_'.join(st.session_state.mcda_alternatives)}_{'_'.join(st.session_state.criteria)}_{'_'.join(st.session_state.criteria_types)}"
+
+    if use_dt:
+        st.subheader("1. Decision Tree Inputs (Option Costs, Scenarios & Payoffs)")
+        prob_cols = st.columns(len(st.session_state.dt_scenarios))
+        for s_idx, s_name in enumerate(st.session_state.dt_scenarios):
+            with prob_cols[s_idx]:
+                updated_prob = st.number_input(
+                    f"Probability: {s_name}",
+                    min_value=0.0,
+                    max_value=1.0,
+                    value=float(st.session_state.dt_probabilities[s_idx]),
+                    step=0.05,
+                    key=f"dt_prob_{s_idx}",
+                )
+                st.session_state.dt_probabilities[s_idx] = updated_prob
+
+        # Validate probabilities: finite, in [0,1], sum to 1
+        probs = st.session_state.dt_probabilities
+        prob_errors = []
+        if any(not np.isfinite(p) for p in probs):
+            prob_errors.append("Probabilities must be finite numbers (no NaN or infinity).")
+        if any(p < 0 for p in probs):
+            prob_errors.append("Probabilities cannot be negative.")
+        if any(p > 1 for p in probs):
+            prob_errors.append("Probabilities cannot exceed 1.0.")
+        prob_total = sum(probs)
+        if not np.isclose(prob_total, 1.0, atol=1e-4):
+            prob_errors.append(f"Probabilities must sum to 1.00 (current sum: {prob_total:.4f}).")
+
+        if prob_errors:
+            for err in prob_errors:
+                st.error(f"❌ {err}")
+            st.info("Fix probabilities above to enable Decision Tree calculation.")
+            dt_probs_valid = False
+        else:
+            st.success(f"✅ Scenario probabilities sum to **{prob_total:.2f}**.")
+            dt_probs_valid = True
+
+        dt_input_dict = {
+            "Alternative": st.session_state.dt_alternatives,
+            f"Option Cost ({st.session_state.currency_unit})": st.session_state.dt_option_costs,
+        }
+        for s_idx, s_name in enumerate(st.session_state.dt_scenarios):
+            dt_input_dict[f"Payoff: {s_name} ({st.session_state.currency_unit})"] = st.session_state.dt_payoffs[:, s_idx]
+
+        df_dt_edit = pd.DataFrame(dt_input_dict)
+        edited_dt = st.data_editor(
+            df_dt_edit,
+            disabled=["Alternative"],
+            hide_index=True,
+            use_container_width=True,
+            key=dt_schema_key,
+        )
+
+        st.session_state.dt_option_costs = edited_dt[f"Option Cost ({st.session_state.currency_unit})"].astype(float).tolist()
+        for s_idx, s_name in enumerate(st.session_state.dt_scenarios):
+            col_label = f"Payoff: {s_name} ({st.session_state.currency_unit})"
+            st.session_state.dt_payoffs[:, s_idx] = edited_dt[col_label].astype(float).values
+
+        st.divider()
+
+    if use_ahp:
+        st.subheader("2. AHP Pairwise Comparison Matrix (Saaty 1–9 Scale)")
+        st.caption(
+            "Edit the upper-right triangle (row vs. column importance: 1 = Equal, 3 = Moderate, 5 = Strong, 7 = Very Strong, 9 = Extreme). "
+            "Lower-left reciprocals (1/x) auto-sync immediately."
+        )
+        n_crit = len(st.session_state.criteria)
+        df_ahp_input = pd.DataFrame(
+            st.session_state.ahp_matrix,
+            index=st.session_state.criteria,
+            columns=st.session_state.criteria,
+        )
+        edited_ahp = st.data_editor(
+            df_ahp_input,
+            use_container_width=True,
+            key=ahp_schema_key,
+        )
+
+        raw_ahp = edited_ahp.to_numpy(dtype=float)
+        synced_ahp = st.session_state.ahp_matrix.copy()
+        for i in range(n_crit):
+            synced_ahp[i, i] = 1.0
+            for j in range(i + 1, n_crit):
+                # Upper triangle is source of truth; lower triangle always derived as reciprocal
+                val = raw_ahp[i, j] if raw_ahp[i, j] > 0 else 1.0
+                synced_ahp[i, j] = val
+                synced_ahp[j, i] = 1.0 / val
+        st.session_state.ahp_matrix = synced_ahp
+
+        st.divider()
+
+    if use_topsis:
+        st.subheader("3. TOPSIS Performance Matrix (Raw Criteria Scores)")
+        col_labels = [
+            f"{c} [{t}]" for c, t in zip(st.session_state.criteria, st.session_state.criteria_types)
+        ]
+        df_topsis_input = pd.DataFrame(
+            st.session_state.topsis_matrix,
+            columns=col_labels,
+        )
+        df_topsis_input.insert(0, "Alternative", st.session_state.mcda_alternatives)
+
+        edited_topsis = st.data_editor(
+            df_topsis_input,
+            disabled=["Alternative"],
+            hide_index=True,
+            use_container_width=True,
+            key=topsis_schema_key,
+        )
+        st.session_state.topsis_matrix = edited_topsis[col_labels].to_numpy(dtype=float)
+
+
+# ==============================================================================
+# EXECUTE MATHEMATICAL ENGINE
+# ==============================================================================
+# Decision Tree - only if probabilities are valid
+if use_dt and dt_probs_valid:
+    dt_output = calculate_decision_tree(
+        alternatives=st.session_state.dt_alternatives,
+        option_costs=st.session_state.dt_option_costs,
+        payoffs=st.session_state.dt_payoffs,
+        probabilities=st.session_state.dt_probabilities,
+        scenario_names=st.session_state.dt_scenarios,
+        include_do_nothing=st.session_state.include_do_nothing,
+        do_nothing_payoff=st.session_state.do_nothing_payoff,
+    )
+else:
+    dt_output = {
+        "results_df": pd.DataFrame(),
+        "prob_sum": sum(st.session_state.dt_probabilities),
+        "is_valid_prob": dt_probs_valid if use_dt else True,
+        "probs_error": "Probabilities invalid" if use_dt and not dt_probs_valid else None,
+        "best_alternative": None,
+        "best_net_gain": 0.0,
+    }
+
+ahp_output = calculate_ahp(
+    pairwise_matrix=st.session_state.ahp_matrix,
+    criteria_names=st.session_state.criteria,
+)
+
+# Determine weights for TOPSIS
+# If AHP is enabled but inconsistent (CR >= 0.10), fall back to equal weights and warn
+if use_ahp and ahp_output["is_consistent"]:
+    active_weights = ahp_output["weights"]
+    ahp_weights_valid = True
+elif use_ahp and not ahp_output["is_consistent"]:
+    active_weights = np.ones(len(st.session_state.criteria)) / len(st.session_state.criteria)
+    ahp_weights_valid = False
+else:
+    active_weights = np.ones(len(st.session_state.criteria)) / len(st.session_state.criteria)
+    ahp_weights_valid = True  # Not using AHP, so no consistency issue
+
+# TOPSIS - only if AHP weights are valid (or AHP not used)
+topsis_output = None
+topsis_error = None
+if use_topsis:
+    try:
+        topsis_output = calculate_topsis(
+            decision_matrix=st.session_state.topsis_matrix,
+            weights=active_weights,
+            criteria_types=st.session_state.criteria_types,
+            alternatives=st.session_state.mcda_alternatives,
+            criteria_names=st.session_state.criteria,
+        )
+    except ValueError as e:
+        topsis_error = str(e)
+        # Provide fallback empty result
+        topsis_output = {
+            "results_df": pd.DataFrame(),
+            "normalized_df": pd.DataFrame(),
+            "weighted_df": pd.DataFrame(),
+            "ideals_df": pd.DataFrame(),
+            "best_alternative": None,
+            "best_score": 0.0,
+        }
+
+
+# ==============================================================================
+# SECTION C: STEP-BY-STEP CALCULATIONS & VISUAL DECISION TREE
+# ==============================================================================
+with tab_c:
+    st.header("C. Step-by-Step Mathematical Verification")
+
+    if use_dt:
+        st.subheader("1. Decision Tree Calculations (EV & Net Gain)")
+        if dt_probs_valid:
+            st.latex(r"EV_i = \sum_{j=1}^{k} P_j \times \text{Payoff}_{ij}, \qquad \text{Net Gain}_i = EV_i - \text{Option Cost}_i")
+            st.dataframe(dt_output["results_df"].style.format(precision=3), use_container_width=True, hide_index=True)
+        else:
+            st.error("❌ Decision Tree calculation blocked: invalid probabilities. See Tab B for details.")
+            if dt_output.get("probs_error"):
+                st.caption(f"Reason: {dt_output['probs_error']}")
+
+        # Interactive Plotly Decision Tree Diagram (Clean Orthogonal Branches & Non-Overflowing Nodes)
+        if dt_probs_valid and not dt_output["results_df"].empty:
+            with st.expander("🌳 View Visual Decision Tree Diagram", expanded=True):
+                fig_tree = go.Figure()
+
+                n_alts = len(st.session_state.dt_alternatives)
+                n_scens = len(st.session_state.dt_scenarios)
+                has_dn = st.session_state.include_do_nothing
+
+                total_slots = n_alts * max(n_scens, 1) + (1 if has_dn else 0)
+                y_cursor = float(total_slots)
+                alt_y_positions = []
+                leaf_y_positions = []
+
+                for i in range(n_alts):
+                    scen_ys = [y_cursor - j for j in range(n_scens)]
+                    leaf_y_positions.append(scen_ys)
+                    alt_y_positions.append(float(np.mean(scen_ys)))
+                    y_cursor -= max(n_scens, 1) + 0.4
+
+                dn_y = y_cursor if has_dn else None
+                all_y = alt_y_positions + ([dn_y] if has_dn else [])
+                root_y = float(np.mean(all_y)) if all_y else 0.0
+
+                x_root, x_chance, x_leaf = 0.0, 4.2, 8.5
+
+                # 1. Draw Branches & Aligned Horizontal Labels
+                for i, alt in enumerate(st.session_state.dt_alternatives):
+                    cost = st.session_state.dt_option_costs[i]
+                    ev_val = dt_output["results_df"].loc[i, "Expected Value (EV)"]
+                    ng_val = dt_output["results_df"].loc[i, "Net Gain (EV - Cost)"]
+                    is_winner = alt == dt_output["best_alternative"]
+                    branch_color = "#ff7f0e" if is_winner else "#64748b"
+                    branch_width = 3.0 if is_winner else 1.8
+                    ay = alt_y_positions[i]
+
+                    fig_tree.add_trace(go.Scatter(
+                        x=[x_root, x_root + 0.8, x_chance],
+                        y=[root_y, ay, ay],
+                        mode="lines",
+                        line=dict(color=branch_color, width=branch_width),
+                        hoverinfo="skip",
+                        showlegend=False,
+                    ))
+
+                    fig_tree.add_annotation(
+                        x=(x_root + 0.8 + x_chance) / 2,
+                        y=ay,
+                        text=f"<b>{alt}</b><br><span style='font-size:11px;color:#475569;'>Cost: -{cost:.2f} | EV: {ev_val:.2f} | <b>Net: {ng_val:.2f}</b></span>",
+                        showarrow=False,
+                        yshift=20,
+                        font=dict(size=12, color="#d96500" if is_winner else "#1e293b"),
+                    )
+
+                    for j, scen in enumerate(st.session_state.dt_scenarios):
+                        prob = st.session_state.dt_probabilities[j]
+                        payoff = st.session_state.dt_payoffs[i, j]
+                        ly = leaf_y_positions[i][j]
+
+                        fig_tree.add_trace(go.Scatter(
+                            x=[x_chance, x_chance + 0.7, x_leaf],
+                            y=[ay, ly, ly],
+                            mode="lines",
+                            line=dict(color="#94a3b8", width=1.6),
+                            hoverinfo="skip",
+                            showlegend=False,
+                        ))
+
+                        fig_tree.add_annotation(
+                            x=(x_chance + 0.7 + x_leaf) / 2,
+                            y=ly,
+                            text=f"{scen} (P = {prob:.2f})",
+                            showarrow=False,
+                            yshift=11,
+                            font=dict(size=11, color="#334155"),
+                        )
+
+                        fig_tree.add_annotation(
+                            x=x_leaf + 0.15,
+                            y=ly,
+                            text=f"<b>{payoff:.2f} {st.session_state.currency_unit}</b>",
+                            xanchor="left",
+                            showarrow=False,
+                            bgcolor="#f8fafc",
+                            bordercolor="#cbd5e1",
+                            borderwidth=1,
+                            borderpad=5,
+                            font=dict(size=11, color="#0f172a"),
+                        )
+
+                # 2. Optional 'Do Nothing' Baseline Branch
+                if has_dn:
+                    dn_winner = dt_output["best_alternative"] == "Do Nothing"
+                    dn_val = st.session_state.do_nothing_payoff
+                    dn_color = "#ff7f0e" if dn_winner else "#64748b"
+
+                    fig_tree.add_trace(go.Scatter(
+                        x=[x_root, x_root + 0.8, x_leaf],
+                        y=[root_y, dn_y, dn_y],
+                        mode="lines",
+                        line=dict(color=dn_color, width=3.0 if dn_winner else 1.8, dash="dot" if not dn_winner else "solid"),
+                        hoverinfo="skip",
+                        showlegend=False,
+                    ))
+                    fig_tree.add_annotation(
+                        x=(x_root + 0.8 + x_leaf) / 2,
+                        y=dn_y,
+                        text="<b>Do Nothing</b> (Cost: 0.00)",
+                        showarrow=False,
+                        yshift=13,
+                        font=dict(size=12, color="#d96500" if dn_winner else "#475569"),
+                    )
+                    fig_tree.add_annotation(
+                        x=x_leaf + 0.15,
+                        y=dn_y,
+                        text=f"<b>Net: {dn_val:.2f} {st.session_state.currency_unit}</b>",
+                        xanchor="left",
+                        showarrow=False,
+                        bgcolor="#fff7ed" if dn_winner else "#f8fafc",
+                        bordercolor="#ff7f0e" if dn_winner else "#cbd5e1",
+                        borderwidth=1.5 if dn_winner else 1,
+                        borderpad=5,
+                        font=dict(size=11, color="#d96500" if dn_winner else "#0f172a"),
+                    )
+
+                # 3. Draw Decision Node (Box with centered text + clean dynamic hover) & Chance Nodes
+                fig_tree.add_annotation(
+                    x=x_root,
+                    y=root_y,
+                    text="<b>Decision</b>",
+                    showarrow=False,
+                    bgcolor="#1f77b4",
+                    bordercolor="#155a8a",
+                    borderwidth=2,
+                    borderpad=10,
+                    font=dict(size=12, color="white"),
+                    hovertext=f"{st.session_state.company_name} Decision",
+                )
+
+                chance_colors = [
+                    "#ff7f0e" if alt == dt_output["best_alternative"] else "#e2e8f0"
+                    for alt in st.session_state.dt_alternatives
+                ]
+                chance_borders = [
+                    "#d96500" if alt == dt_output["best_alternative"] else "#64748b"
+                    for alt in st.session_state.dt_alternatives
+                ]
+                chance_text_colors = [
+                    "white" if alt == dt_output["best_alternative"] else "#1e293b"
+                    for alt in st.session_state.dt_alternatives
+                ]
+
+                fig_tree.add_trace(go.Scatter(
+                    x=[x_chance] * n_alts,
+                    y=alt_y_positions,
+                    mode="markers+text",
+                    marker=dict(
+                        symbol="circle",
+                        size=32,
+                        color=chance_colors,
+                        line=dict(color=chance_borders, width=2),
+                    ),
+                    text=[f"<b>{i+1}</b>" for i in range(n_alts)],
+                    textposition="middle center",
+                    textfont=dict(size=12, color=chance_text_colors),
+                    hovertext=[
+                        f"{alt}: EV = {dt_output['results_df'].loc[i, 'Expected Value (EV)']:.2f}, "
+                        f"Net Gain = {dt_output['results_df'].loc[i, 'Net Gain (EV - Cost)']:.2f}"
+                        for i, alt in enumerate(st.session_state.dt_alternatives)
+                    ],
+                    hoverinfo="text",
+                    showlegend=False,
+                ))
+
+                fig_tree.update_layout(
+                    height=max(420, total_slots * 85),
+                    margin=dict(l=50, r=130, t=30, b=20),
+                    xaxis=dict(visible=False, range=[-0.8, 10.2]),
+                    yaxis=dict(visible=False, range=[min(all_y) - 0.8, max(all_y) + 0.8]),
+                    plot_bgcolor="white",
+                )
+
+                st.plotly_chart(fig_tree, use_container_width=True)
+
+    if use_ahp:
+        st.divider()
+        st.subheader("2. AHP Normalized Matrix, Weights & Consistency Verification")
+        c_left, c_right = st.columns([1.4, 1])
+        with c_left:
+            st.markdown("**Column-Normalized Pairwise Matrix**")
+            st.dataframe(ahp_output["normalized_df"].style.format("{:.4f}"), use_container_width=True)
+        with c_right:
+            st.markdown("**Derived Priority Weights**")
+            st.dataframe(
+                ahp_output["weights_df"].style.format({"Weight": "{:.4f}", "Weight (%)": "{:.2f}%"}),
+                use_container_width=True,
+                hide_index=True,
+            )
+
+        m1, m2, m3, m4 = st.columns(4)
+        m1.metric("Lambda Max (λ_max)", f"{ahp_output['lambda_max']:.4f}")
+        m2.metric("Consistency Index (CI)", f"{ahp_output['ci']:.4f}")
+        m3.metric("Random Index (RI)", f"{ahp_output['ri']:.2f}")
+        m4.metric("Consistency Ratio (CR)", f"{ahp_output['cr']:.4f}")
+
+        if ahp_output["is_consistent"]:
+            st.success(f"✅ Consistency Check Passed: CR = {ahp_output['cr']:.4f} < 0.10 (Judgments are consistent).")
+        else:
+            st.warning(f"⚠️ Consistency Warning: CR = {ahp_output['cr']:.4f} ≥ 0.10. Revise pairwise comparisons for better consistency.")
+            if use_topsis:
+                st.info("ℹ️ AHP weights are inconsistent (CR ≥ 0.10). TOPSIS uses equal weights instead.")
+
+    if use_topsis:
+        st.divider()
+        st.subheader("3. TOPSIS Step-by-Step Matrices")
+        if topsis_error:
+            st.error(f"❌ TOPSIS calculation failed: {topsis_error}")
+        elif not ahp_weights_valid and use_ahp:
+            st.warning("⚠️ TOPSIS used equal weights because AHP consistency ratio (CR) ≥ 0.10.")
+            t1, t2 = st.columns(2)
+            with t1:
+                st.markdown("**Step 1: Vector-Normalized Matrix (R)**")
+                st.dataframe(topsis_output["normalized_df"].style.format("{:.4f}"), use_container_width=True)
+            with t2:
+                st.markdown("**Step 2: Weighted Normalized Matrix (V = W × R)**")
+                st.dataframe(topsis_output["weighted_df"].style.format("{:.4f}"), use_container_width=True)
+
+            st.markdown("**Step 3: Ideal Best (V+) and Ideal Worst (V-) Reference Solutions**")
+            st.dataframe(topsis_output["ideals_df"].style.format("{:.4f}"), use_container_width=True)
+
+            st.markdown("**Step 4 & 5: Euclidean Distances (S+, S-) & Closeness Coefficient (Ci)**")
+            st.dataframe(
+                topsis_output["results_df"].style.format({
+                    "S+ (Dist to Ideal Best)": "{:.4f}",
+                    "S- (Dist to Ideal Worst)": "{:.4f}",
+                    "TOPSIS Score (Ci)": "{:.4f}",
+                }),
+                use_container_width=True,
+                hide_index=True,
+            )
+        else:
+            t1, t2 = st.columns(2)
+            with t1:
+                st.markdown("**Step 1: Vector-Normalized Matrix (R)**")
+                st.dataframe(topsis_output["normalized_df"].style.format("{:.4f}"), use_container_width=True)
+            with t2:
+                st.markdown("**Step 2: Weighted Normalized Matrix (V = W × R)**")
+                st.dataframe(topsis_output["weighted_df"].style.format("{:.4f}"), use_container_width=True)
+
+            st.markdown("**Step 3: Ideal Best (V+) and Ideal Worst (V-) Reference Solutions**")
+            st.dataframe(topsis_output["ideals_df"].style.format("{:.4f}"), use_container_width=True)
+
+            st.markdown("**Step 4 & 5: Euclidean Distances (S+, S-) & Closeness Coefficient (Ci)**")
+            st.dataframe(
+                topsis_output["results_df"].style.format({
+                    "S+ (Dist to Ideal Best)": "{:.4f}",
+                    "S- (Dist to Ideal Worst)": "{:.4f}",
+                    "TOPSIS Score (Ci)": "{:.4f}",
+                }),
+                use_container_width=True,
+                hide_index=True,
+            )
+
+
+# ==============================================================================
+# SECTION D: FINAL RESULTS, CHARTS & EXECUTIVE RECOMMENDATION
+# ==============================================================================
+with tab_d:
+    st.header("D. Final Results & Cross-Technique Comparison")
+
+    kpi_cols = st.columns(3)
+    if use_dt:
+        if dt_probs_valid and dt_output["best_alternative"]:
+            kpi_cols[0].metric(
+                "🌳 Decision Tree Winner",
+                dt_output["best_alternative"],
+                f"Net Gain: {dt_output['best_net_gain']:.2f} {st.session_state.currency_unit}",
+            )
+        else:
+            kpi_cols[0].metric("🌳 Decision Tree Winner", "—", "Probabilities invalid")
+    if use_ahp:
+        top_crit_idx = int(np.argmax(ahp_output["weights"]))
+        kpi_cols[1].metric(
+            "⚖️ Top AHP Criterion",
+            st.session_state.criteria[top_crit_idx],
+            f"Weight: {ahp_output['weights'][top_crit_idx]*100:.1f}%",
+        )
+    if use_topsis:
+        if topsis_error:
+            kpi_cols[2].metric("🎯 TOPSIS Winner", "—", "Calculation error")
+        elif topsis_output["best_alternative"]:
+            # Indicate weight source in KPI delta
+            if use_ahp and not ahp_weights_valid:
+                delta = f"Score (Ci): {topsis_output['best_score']:.3f} (equal weights)"
+            else:
+                delta = f"Score (Ci): {topsis_output['best_score']:.3f}"
+            kpi_cols[2].metric(
+                "🎯 TOPSIS Winner",
+                topsis_output["best_alternative"],
+                delta,
+            )
+        else:
+            kpi_cols[2].metric("🎯 TOPSIS Winner", "—", "No valid result")
+
+    st.divider()
+
+    st.subheader("1. Side-by-Side Ranking Comparison")
+    c_dt_tbl, c_top_tbl = st.columns(2)
+    if use_dt:
+        with c_dt_tbl:
+            st.markdown("**Decision Tree Ranking (Including Baseline)**")
+            if dt_probs_valid and not dt_output["results_df"].empty:
+                st.dataframe(
+                    dt_output["results_df"][["Alternative", "Option Cost", "Expected Value (EV)", "Net Gain (EV - Cost)", "Rank"]],
+                    use_container_width=True,
+                    hide_index=True,
+                )
+            else:
+                st.info("Decision Tree not calculated: invalid probabilities.")
+    if use_topsis:
+        with c_top_tbl:
+            st.markdown("**TOPSIS Ranking**")
+            if topsis_error:
+                st.error(f"❌ TOPSIS calculation failed: {topsis_error}")
+            elif not topsis_output["results_df"].empty:
+                st.dataframe(
+                    topsis_output["results_df"][["Alternative", "TOPSIS Score (Ci)", "Rank"]],
+                    use_container_width=True,
+                    hide_index=True,
+                )
+            else:
+                st.info("TOPSIS not calculated: check input data.")
+
+    st.subheader("2. Visual Decision Analytics")
+    ch1, ch2 = st.columns(2)
+
+    with ch1:
+        if use_dt and dt_probs_valid and not dt_output["results_df"].empty:
+            fig_dt = px.bar(
+                dt_output["results_df"],
+                x="Alternative",
+                y="Net Gain (EV - Cost)",
+                color="Alternative",
+                title=f"Decision Tree Net Gain ({st.session_state.currency_unit})",
+                text_auto=".2f",
+            )
+            fig_dt.add_hline(y=0, line_dash="dash", line_color="gray")
+            st.plotly_chart(fig_dt, use_container_width=True)
+        elif use_dt:
+            st.info("Decision Tree chart not available: invalid probabilities.")
+
+    with ch2:
+        if use_topsis and not topsis_error and not topsis_output["results_df"].empty:
+            fig_t = px.bar(
+                topsis_output["results_df"],
+                x="Alternative",
+                y="TOPSIS Score (Ci)",
+                color="Alternative",
+                title="TOPSIS Closeness Coefficient (Ci)",
+                text_auto=".3f",
+            )
+            st.plotly_chart(fig_t, use_container_width=True)
+        elif use_topsis:
+            st.info("TOPSIS chart not available: check input data or AHP consistency.")
+
+    st.subheader("3. Automated Managerial Recommendation & Rank Divergence Explanation")
+    # Integrated AHP-TOPSIS recommendation only when AHP is consistent (or not used)
+    ahp_topsis_recommendation_allowed = (not use_ahp) or ahp_weights_valid
+    if use_dt and use_topsis and dt_probs_valid and not topsis_error and ahp_topsis_recommendation_allowed:
+        dt_winner = dt_output["best_alternative"]
+        topsis_winner = topsis_output["best_alternative"]
+
+        if dt_winner is None or topsis_winner is None:
+            st.info("Recommendation not available: incomplete results.")
+        elif dt_winner == "Do Nothing":
+            st.warning(
+                f"**Capital Preservation Alert — 'Do Nothing' Recommended by Decision Tree:** "
+                f"Every active option yields a Net Gain below the baseline ({st.session_state.do_nothing_payoff:.2f} {st.session_state.currency_unit}). "
+                f"From a probabilistic financial standpoint, **{st.session_state.company_name}** should avoid investing right now, "
+                f"whereas if management must pick an active option based on multi-criteria trade-offs, TOPSIS favors **{topsis_winner}** (Ci = {topsis_output['best_score']:.3f})."
+            )
+        elif dt_winner == topsis_winner:
+            st.success(
+                f"**Unanimous Recommendation — {dt_winner}:** Both probabilistic financial analysis "
+                f"(Decision Tree Net Gain = {dt_output['best_net_gain']:.2f} {st.session_state.currency_unit}) "
+                f"and multi-criteria trade-off evaluation (TOPSIS Ci = {topsis_output['best_score']:.3f}) "
+                f"converge on **{dt_winner}** as the optimal choice for **{st.session_state.company_name}**."
+            )
+        else:
+            # Note which weights TOPSIS used
+            if use_ahp and ahp_weights_valid:
+                weight_note = f"AHP weights (CR = {ahp_output['cr']:.4f})"
+            elif use_ahp and not ahp_weights_valid:
+                # This branch should not be reached due to guard above, but keep for safety
+                weight_note = "equal weights (AHP inconsistent, CR ≥ 0.10)"
+            else:
+                weight_note = "equal weights (AHP not used)"
+            st.info(
+                f"**Why Do the Two Techniques Recommend Different Alternatives?**\n\n"
+                f"* **Decision Tree Recommends `{dt_winner}` (Net Gain: {dt_output['best_net_gain']:.2f} {st.session_state.currency_unit}):** "
+                f"Decision Tree evaluates **probabilistic financial risk** across weighted future states of nature "
+                f"({', '.join([f'{s} (P={p:.2f})' for s, p in zip(st.session_state.dt_scenarios, st.session_state.dt_probabilities)])}). "
+                f"`{dt_winner}` generates superior expected monetary payoff under high-probability scenarios, outweighing its initial option cost.\n"
+                f"* **TOPSIS Recommends `{topsis_winner}` (TOPSIS Score: {topsis_output['best_score']:.3f}):** "
+                f"TOPSIS evaluates **deterministic multi-criteria balance** weighted by {weight_note} "
+                f"({', '.join([f'{c}: {w*100:.1f}%' for c, w in zip(st.session_state.criteria, active_weights)])}). "
+                f"`{topsis_winner}` sits closest to the Ideal Best solution across all weighted cost and benefit dimensions simultaneously.\n\n"
+                f"**Executive Takeaway:** Choose **`{dt_winner}`** if maximizing expected monetary return under scenario uncertainty is the primary mandate; "
+                f"choose **`{topsis_winner}`** if balanced multi-criteria efficiency and budget discipline take priority."
+            )
+    elif use_dt and use_topsis and use_ahp and not ahp_weights_valid:
+        st.info(
+            "Cross-technique AHP–TOPSIS recommendation not available: "
+            "AHP consistency ratio (CR) ≥ 0.10. "
+            "TOPSIS runs with equal weights but integrated recommendation is suppressed. "
+            "Fix AHP pairwise comparisons to enable integrated recommendation."
+        )
+    elif use_dt and use_topsis:
+        st.info("Cross-technique recommendation not available: fix probability or TOPSIS input errors above.")
