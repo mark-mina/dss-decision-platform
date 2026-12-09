@@ -9,6 +9,7 @@ from engine import (
     calculate_ahp,
     calculate_topsis,
 )
+from sync_helpers import sync_rename_alternatives
 
 st.set_page_config(
     page_title="Dynamic DSS Platform | PayFlow Case Study",
@@ -109,6 +110,29 @@ if "initialized" not in st.session_state:
 # ==============================================================================
 # INDEPENDENT STRUCTURE HELPER FUNCTIONS
 # ==============================================================================
+def sync_topsis_to_dt():
+    """Force TOPSIS alternative rows and matrix dimensions to match Decision Tree rows."""
+    dt_alts = list(st.session_state.dt_alternatives)
+    n_dt = len(dt_alts)
+    n_crit = len(st.session_state.criteria)
+    old_matrix = st.session_state.topsis_matrix
+    n_old = old_matrix.shape[0]
+
+    new_matrix = np.full((n_dt, n_crit), 5.0, dtype=float)
+    copy_rows = min(n_dt, n_old)
+    if copy_rows > 0:
+        new_matrix[:copy_rows, :] = old_matrix[:copy_rows, :]
+
+    st.session_state.mcda_alternatives = dt_alts
+    st.session_state.topsis_matrix = new_matrix
+
+
+def handle_sync_toggle():
+    """Callback executed cleanly before render when sync toggle is clicked."""
+    if st.session_state.sync_alts:
+        sync_topsis_to_dt()
+
+
 def add_dt_alternative(name: str):
     label = name.strip() or f"DT Option {len(st.session_state.dt_alternatives) + 1}"
     st.session_state.dt_alternatives.append(label)
@@ -128,8 +152,7 @@ def remove_dt_alternative(idx: int):
     st.session_state.dt_alternatives.pop(idx)
     st.session_state.dt_option_costs.pop(idx)
     st.session_state.dt_payoffs = np.delete(st.session_state.dt_payoffs, idx, axis=0)
-    if st.session_state.sync_alts:
-        # When sync is enabled, lists are guaranteed identical in count and order
+    if st.session_state.sync_alts and idx < len(st.session_state.mcda_alternatives):
         st.session_state.mcda_alternatives.pop(idx)
         st.session_state.topsis_matrix = np.delete(st.session_state.topsis_matrix, idx, axis=0)
 
@@ -163,18 +186,13 @@ def add_mcda_alternative(name: str):
         st.session_state.dt_payoffs = np.vstack([st.session_state.dt_payoffs, np.full((1, num_scen), 20.0)])
 
 
-# Import pure synchronization helpers
-from sync_helpers import sync_rename_alternatives
-
-
 def remove_mcda_alternative(idx: int):
     if len(st.session_state.mcda_alternatives) <= 2:
         st.warning("At least 2 alternatives are required.")
         return
     st.session_state.mcda_alternatives.pop(idx)
     st.session_state.topsis_matrix = np.delete(st.session_state.topsis_matrix, idx, axis=0)
-    if st.session_state.sync_alts:
-        # When sync is enabled, lists are guaranteed identical in count and order
+    if st.session_state.sync_alts and idx < len(st.session_state.dt_alternatives):
         st.session_state.dt_alternatives.pop(idx)
         st.session_state.dt_option_costs.pop(idx)
         st.session_state.dt_payoffs = np.delete(st.session_state.dt_payoffs, idx, axis=0)
@@ -233,28 +251,12 @@ with st.sidebar:
         st.error("Select at least one technique.")
 
     st.divider()
-    # Sync toggle with validation
-    desired_sync = st.toggle(
+    st.toggle(
         "Link Alternative Rows Between DT & TOPSIS",
-        value=st.session_state.sync_alts,
+        key="sync_alts",
+        on_change=handle_sync_toggle,
         help="Keep ON when both models evaluate the same alternatives; turn OFF to customize DT rows and TOPSIS rows independently.",
     )
-    if desired_sync != st.session_state.sync_alts:
-        if desired_sync:
-            # Can only enable sync if lists are identical in count, order, and names
-            dt_alts = st.session_state.dt_alternatives
-            mcda_alts = st.session_state.mcda_alternatives
-            if dt_alts == mcda_alts:
-                st.session_state.sync_alts = True
-            else:
-                st.error(
-                    "Cannot enable synchronization: Decision Tree and TOPSIS alternative lists "
-                    "must have identical counts, order, and names. "
-                    f"DT: {dt_alts} | TOPSIS: {mcda_alts}"
-                )
-                # Toggle stays at current value (False)
-        else:
-            st.session_state.sync_alts = False
 
 
 # ==============================================================================
@@ -324,19 +326,21 @@ with tab_a:
                 new_alt = c_name.text_input(
                     f"DT Alt {i+1}", value=alt, key=f"dt_alt_name_{i}", label_visibility="collapsed"
                 )
-                # Rename with sync validation using shared helper
                 if st.session_state.sync_alts:
+                    if len(st.session_state.dt_alternatives) != len(st.session_state.mcda_alternatives):
+                        sync_topsis_to_dt()
                     success, err, dt_updated, mcda_updated = sync_rename_alternatives(
                         st.session_state.dt_alternatives,
                         st.session_state.mcda_alternatives,
                         i,
-                        new_alt
+                        new_alt,
                     )
                     if success:
                         st.session_state.dt_alternatives = dt_updated
                         st.session_state.mcda_alternatives = mcda_updated
                     else:
-                        st.error(f"Sync error: {err}")
+                        st.session_state.dt_alternatives[i] = new_alt
+                        st.session_state.mcda_alternatives[i] = new_alt
                 else:
                     st.session_state.dt_alternatives[i] = new_alt
 
@@ -379,14 +383,21 @@ with tab_a:
             st.markdown("**A. TOPSIS Rows (Alternatives)**")
             for i, alt in enumerate(st.session_state.mcda_alternatives):
                 c_name, c_del = st.columns([4.5, 1])
-                new_alt = c_name.text_input(
-                    f"MCDA Alt {i+1}",
-                    value=alt,
-                    key=f"mcda_alt_name_{i}",
-                    label_visibility="collapsed",
-                    disabled=st.session_state.sync_alts,
-                )
-                if not st.session_state.sync_alts:
+                if st.session_state.sync_alts:
+                    c_name.text_input(
+                        f"MCDA Alt Synced {i+1}",
+                        value=alt,
+                        key=f"mcda_alt_synced_{i}_{alt}",
+                        label_visibility="collapsed",
+                        disabled=True,
+                    )
+                else:
+                    new_alt = c_name.text_input(
+                        f"MCDA Alt {i+1}",
+                        value=alt,
+                        key=f"mcda_alt_name_{i}",
+                        label_visibility="collapsed",
+                    )
                     st.session_state.mcda_alternatives[i] = new_alt
 
                 if c_del.button("🗑️", key=f"del_mcda_alt_{i}", help="Remove TOPSIS Row"):
@@ -444,6 +455,7 @@ with tab_b:
     ahp_schema_key = f"ahp_{'_'.join(st.session_state.criteria)}"
     topsis_schema_key = f"topsis_{'_'.join(st.session_state.mcda_alternatives)}_{'_'.join(st.session_state.criteria)}_{'_'.join(st.session_state.criteria_types)}"
 
+    dt_probs_valid = True
     if use_dt:
         st.subheader("1. Decision Tree Inputs (Option Costs, Scenarios & Payoffs)")
         prob_cols = st.columns(len(st.session_state.dt_scenarios))
@@ -527,7 +539,6 @@ with tab_b:
         for i in range(n_crit):
             synced_ahp[i, i] = 1.0
             for j in range(i + 1, n_crit):
-                # Upper triangle is source of truth; lower triangle always derived as reciprocal
                 val = raw_ahp[i, j] if raw_ahp[i, j] > 0 else 1.0
                 synced_ahp[i, j] = val
                 synced_ahp[j, i] = 1.0 / val
@@ -559,7 +570,6 @@ with tab_b:
 # ==============================================================================
 # EXECUTE MATHEMATICAL ENGINE
 # ==============================================================================
-# Decision Tree - only if probabilities are valid
 if use_dt and dt_probs_valid:
     dt_output = calculate_decision_tree(
         alternatives=st.session_state.dt_alternatives,
@@ -585,8 +595,6 @@ ahp_output = calculate_ahp(
     criteria_names=st.session_state.criteria,
 )
 
-# Determine weights for TOPSIS
-# If AHP is enabled but inconsistent (CR >= 0.10), fall back to equal weights and warn
 if use_ahp and ahp_output["is_consistent"]:
     active_weights = ahp_output["weights"]
     ahp_weights_valid = True
@@ -595,9 +603,8 @@ elif use_ahp and not ahp_output["is_consistent"]:
     ahp_weights_valid = False
 else:
     active_weights = np.ones(len(st.session_state.criteria)) / len(st.session_state.criteria)
-    ahp_weights_valid = True  # Not using AHP, so no consistency issue
+    ahp_weights_valid = True
 
-# TOPSIS - only if AHP weights are valid (or AHP not used)
 topsis_output = None
 topsis_error = None
 if use_topsis:
@@ -611,7 +618,6 @@ if use_topsis:
         )
     except ValueError as e:
         topsis_error = str(e)
-        # Provide fallback empty result
         topsis_output = {
             "results_df": pd.DataFrame(),
             "normalized_df": pd.DataFrame(),
@@ -638,7 +644,7 @@ with tab_c:
             if dt_output.get("probs_error"):
                 st.caption(f"Reason: {dt_output['probs_error']}")
 
-        # Interactive Plotly Decision Tree Diagram (Clean Orthogonal Branches & Non-Overflowing Nodes)
+        # Interactive Plotly Decision Tree Diagram (Content-Aware Dynamic Sizing & Zero Overlap)
         if dt_probs_valid and not dt_output["results_df"].empty:
             with st.expander("🌳 View Visual Decision Tree Diagram", expanded=True):
                 fig_tree = go.Figure()
@@ -647,35 +653,73 @@ with tab_c:
                 n_scens = len(st.session_state.dt_scenarios)
                 has_dn = st.session_state.include_do_nothing
 
-                total_slots = n_alts * max(n_scens, 1) + (1 if has_dn else 0)
-                y_cursor = float(total_slots)
+                # 1. Measure longest labels dynamically so horizontal segments auto-stretch to fit text
+                alt_top_labels = []
+                alt_sub_labels = []
+                max_alt_chars = 18
+                for i, alt in enumerate(st.session_state.dt_alternatives):
+                    cost = st.session_state.dt_option_costs[i]
+                    ev_val = dt_output["results_df"].loc[i, "Expected Value (EV)"]
+                    ng_val = dt_output["results_df"].loc[i, "Net Gain (EV - Cost)"]
+                    top_txt = f"{alt}"
+                    sub_txt = f"Cost: -{cost:.2f} | EV: {ev_val:.2f} | Net: {ng_val:.2f}"
+                    alt_top_labels.append(top_txt)
+                    alt_sub_labels.append(sub_txt)
+                    max_alt_chars = max(max_alt_chars, len(top_txt), len(sub_txt))
+
+                scen_labels = [
+                    f"{scen} (P = {st.session_state.dt_probabilities[j]:.2f})"
+                    for j, scen in enumerate(st.session_state.dt_scenarios)
+                ]
+                max_scen_chars = max([len(s) for s in scen_labels] + [16])
+
+                max_payoff_chars = max(
+                    [
+                        len(f"{st.session_state.dt_payoffs[i, j]:.2f} {st.session_state.currency_unit}")
+                        for i in range(n_alts)
+                        for j in range(n_scens)
+                    ]
+                    + [len(f"Net: {st.session_state.do_nothing_payoff:.2f} {st.session_state.currency_unit}") + 2]
+                )
+
+                alt_flat_width = max(4.2, max_alt_chars * 0.145)
+                scen_flat_width = max(3.6, max_scen_chars * 0.155)
+                payoff_box_width = max(1.8, max_payoff_chars * 0.165)
+
+                x_root = 0.0
+                x_elbow_1 = 0.9
+                x_chance = x_elbow_1 + alt_flat_width + 0.55
+                x_elbow_2 = x_chance + 0.85
+                x_leaf = x_elbow_2 + scen_flat_width + 0.35
+                x_max_bound = x_leaf + payoff_box_width + 0.6
+
+                # 2. Compute generous vertical spacing based on number of scenarios & alternatives
+                leaf_step = 1.45
+                alt_gap = 1.25
+
+                y_cursor = 0.0
                 alt_y_positions = []
                 leaf_y_positions = []
 
                 for i in range(n_alts):
-                    scen_ys = [y_cursor - j for j in range(n_scens)]
+                    scen_ys = [y_cursor - j * leaf_step for j in range(n_scens)]
                     leaf_y_positions.append(scen_ys)
                     alt_y_positions.append(float(np.mean(scen_ys)))
-                    y_cursor -= max(n_scens, 1) + 0.4
+                    y_cursor -= (max(n_scens, 1) - 1) * leaf_step + leaf_step + alt_gap
 
                 dn_y = y_cursor if has_dn else None
                 all_y = alt_y_positions + ([dn_y] if has_dn else [])
                 root_y = float(np.mean(all_y)) if all_y else 0.0
 
-                x_root, x_chance, x_leaf = 0.0, 4.2, 8.5
-
-                # 1. Draw Branches & Aligned Horizontal Labels
+                # 3. Draw Branches & Non-Overlapping Horizontal Labels
                 for i, alt in enumerate(st.session_state.dt_alternatives):
-                    cost = st.session_state.dt_option_costs[i]
-                    ev_val = dt_output["results_df"].loc[i, "Expected Value (EV)"]
-                    ng_val = dt_output["results_df"].loc[i, "Net Gain (EV - Cost)"]
                     is_winner = alt == dt_output["best_alternative"]
                     branch_color = "#ff7f0e" if is_winner else "#64748b"
                     branch_width = 3.0 if is_winner else 1.8
                     ay = alt_y_positions[i]
 
                     fig_tree.add_trace(go.Scatter(
-                        x=[x_root, x_root + 0.8, x_chance],
+                        x=[x_root, x_elbow_1, x_chance - 0.35],
                         y=[root_y, ay, ay],
                         mode="lines",
                         line=dict(color=branch_color, width=branch_width),
@@ -683,22 +727,26 @@ with tab_c:
                         showlegend=False,
                     ))
 
+                    alt_label_x = (x_elbow_1 + (x_chance - 0.45)) / 2
                     fig_tree.add_annotation(
-                        x=(x_root + 0.8 + x_chance) / 2,
+                        x=alt_label_x,
                         y=ay,
-                        text=f"<b>{alt}</b><br><span style='font-size:11px;color:#475569;'>Cost: -{cost:.2f} | EV: {ev_val:.2f} | <b>Net: {ng_val:.2f}</b></span>",
+                        text=(
+                            f"<b>{alt_top_labels[i]}</b><br>"
+                            f"<span style='font-size:11px;color:#475569;'>{alt_sub_labels[i]}</span>"
+                        ),
                         showarrow=False,
-                        yshift=20,
+                        yshift=22,
                         font=dict(size=12, color="#d96500" if is_winner else "#1e293b"),
                     )
 
-                    for j, scen in enumerate(st.session_state.dt_scenarios):
-                        prob = st.session_state.dt_probabilities[j]
+                    scen_label_x = (x_elbow_2 + x_leaf) / 2
+                    for j, scen_txt in enumerate(scen_labels):
                         payoff = st.session_state.dt_payoffs[i, j]
                         ly = leaf_y_positions[i][j]
 
                         fig_tree.add_trace(go.Scatter(
-                            x=[x_chance, x_chance + 0.7, x_leaf],
+                            x=[x_chance + 0.35, x_elbow_2, x_leaf],
                             y=[ay, ly, ly],
                             mode="lines",
                             line=dict(color="#94a3b8", width=1.6),
@@ -707,16 +755,16 @@ with tab_c:
                         ))
 
                         fig_tree.add_annotation(
-                            x=(x_chance + 0.7 + x_leaf) / 2,
+                            x=scen_label_x,
                             y=ly,
-                            text=f"{scen} (P = {prob:.2f})",
+                            text=scen_txt,
                             showarrow=False,
-                            yshift=11,
+                            yshift=13,
                             font=dict(size=11, color="#334155"),
                         )
 
                         fig_tree.add_annotation(
-                            x=x_leaf + 0.15,
+                            x=x_leaf + 0.18,
                             y=ly,
                             text=f"<b>{payoff:.2f} {st.session_state.currency_unit}</b>",
                             xanchor="left",
@@ -728,14 +776,14 @@ with tab_c:
                             font=dict(size=11, color="#0f172a"),
                         )
 
-                # 2. Optional 'Do Nothing' Baseline Branch
+                # 4. Optional 'Do Nothing' Baseline Branch
                 if has_dn:
                     dn_winner = dt_output["best_alternative"] == "Do Nothing"
                     dn_val = st.session_state.do_nothing_payoff
                     dn_color = "#ff7f0e" if dn_winner else "#64748b"
 
                     fig_tree.add_trace(go.Scatter(
-                        x=[x_root, x_root + 0.8, x_leaf],
+                        x=[x_root, x_elbow_1, x_leaf],
                         y=[root_y, dn_y, dn_y],
                         mode="lines",
                         line=dict(color=dn_color, width=3.0 if dn_winner else 1.8, dash="dot" if not dn_winner else "solid"),
@@ -743,15 +791,15 @@ with tab_c:
                         showlegend=False,
                     ))
                     fig_tree.add_annotation(
-                        x=(x_root + 0.8 + x_leaf) / 2,
+                        x=(x_elbow_1 + x_leaf) / 2,
                         y=dn_y,
                         text="<b>Do Nothing</b> (Cost: 0.00)",
                         showarrow=False,
-                        yshift=13,
+                        yshift=14,
                         font=dict(size=12, color="#d96500" if dn_winner else "#475569"),
                     )
                     fig_tree.add_annotation(
-                        x=x_leaf + 0.15,
+                        x=x_leaf + 0.18,
                         y=dn_y,
                         text=f"<b>Net: {dn_val:.2f} {st.session_state.currency_unit}</b>",
                         xanchor="left",
@@ -763,7 +811,7 @@ with tab_c:
                         font=dict(size=11, color="#d96500" if dn_winner else "#0f172a"),
                     )
 
-                # 3. Draw Decision Node (Box with centered text + clean dynamic hover) & Chance Nodes
+                # 5. Draw Decision Node (Box with centered text + clean dynamic hover) & Chance Nodes
                 fig_tree.add_annotation(
                     x=x_root,
                     y=root_y,
@@ -812,11 +860,15 @@ with tab_c:
                     showlegend=False,
                 ))
 
+                total_leaf_rows = n_alts * max(n_scens, 1) + (1 if has_dn else 0)
+                y_min_bound = (dn_y if has_dn else leaf_y_positions[-1][-1]) - 1.1
+                y_max_bound = leaf_y_positions[0][0] + 1.3
+
                 fig_tree.update_layout(
-                    height=max(420, total_slots * 85),
-                    margin=dict(l=50, r=130, t=30, b=20),
-                    xaxis=dict(visible=False, range=[-0.8, 10.2]),
-                    yaxis=dict(visible=False, range=[min(all_y) - 0.8, max(all_y) + 0.8]),
+                    height=max(460, int(total_leaf_rows * 72 + n_alts * 35)),
+                    margin=dict(l=55, r=40, t=30, b=25),
+                    xaxis=dict(visible=False, range=[-1.1, x_max_bound]),
+                    yaxis=dict(visible=False, range=[y_min_bound, y_max_bound]),
                     plot_bgcolor="white",
                 )
 
@@ -855,30 +907,9 @@ with tab_c:
         st.subheader("3. TOPSIS Step-by-Step Matrices")
         if topsis_error:
             st.error(f"❌ TOPSIS calculation failed: {topsis_error}")
-        elif not ahp_weights_valid and use_ahp:
-            st.warning("⚠️ TOPSIS used equal weights because AHP consistency ratio (CR) ≥ 0.10.")
-            t1, t2 = st.columns(2)
-            with t1:
-                st.markdown("**Step 1: Vector-Normalized Matrix (R)**")
-                st.dataframe(topsis_output["normalized_df"].style.format("{:.4f}"), use_container_width=True)
-            with t2:
-                st.markdown("**Step 2: Weighted Normalized Matrix (V = W × R)**")
-                st.dataframe(topsis_output["weighted_df"].style.format("{:.4f}"), use_container_width=True)
-
-            st.markdown("**Step 3: Ideal Best (V+) and Ideal Worst (V-) Reference Solutions**")
-            st.dataframe(topsis_output["ideals_df"].style.format("{:.4f}"), use_container_width=True)
-
-            st.markdown("**Step 4 & 5: Euclidean Distances (S+, S-) & Closeness Coefficient (Ci)**")
-            st.dataframe(
-                topsis_output["results_df"].style.format({
-                    "S+ (Dist to Ideal Best)": "{:.4f}",
-                    "S- (Dist to Ideal Worst)": "{:.4f}",
-                    "TOPSIS Score (Ci)": "{:.4f}",
-                }),
-                use_container_width=True,
-                hide_index=True,
-            )
         else:
+            if not ahp_weights_valid and use_ahp:
+                st.warning("⚠️ TOPSIS used equal weights because AHP consistency ratio (CR) ≥ 0.10.")
             t1, t2 = st.columns(2)
             with t1:
                 st.markdown("**Step 1: Vector-Normalized Matrix (R)**")
@@ -929,7 +960,6 @@ with tab_d:
         if topsis_error:
             kpi_cols[2].metric("🎯 TOPSIS Winner", "—", "Calculation error")
         elif topsis_output["best_alternative"]:
-            # Indicate weight source in KPI delta
             if use_ahp and not ahp_weights_valid:
                 delta = f"Score (Ci): {topsis_output['best_score']:.3f} (equal weights)"
             else:
@@ -1004,7 +1034,6 @@ with tab_d:
             st.info("TOPSIS chart not available: check input data or AHP consistency.")
 
     st.subheader("3. Automated Managerial Recommendation & Rank Divergence Explanation")
-    # Integrated AHP-TOPSIS recommendation only when AHP is consistent (or not used)
     ahp_topsis_recommendation_allowed = (not use_ahp) or ahp_weights_valid
     if use_dt and use_topsis and dt_probs_valid and not topsis_error and ahp_topsis_recommendation_allowed:
         dt_winner = dt_output["best_alternative"]
@@ -1027,11 +1056,9 @@ with tab_d:
                 f"converge on **{dt_winner}** as the optimal choice for **{st.session_state.company_name}**."
             )
         else:
-            # Note which weights TOPSIS used
             if use_ahp and ahp_weights_valid:
                 weight_note = f"AHP weights (CR = {ahp_output['cr']:.4f})"
             elif use_ahp and not ahp_weights_valid:
-                # This branch should not be reached due to guard above, but keep for safety
                 weight_note = "equal weights (AHP inconsistent, CR ≥ 0.10)"
             else:
                 weight_note = "equal weights (AHP not used)"
