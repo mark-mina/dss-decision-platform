@@ -255,7 +255,7 @@ with st.sidebar:
         ],
         index=0,
     )
-    if st.button("Load / Reset Case", use_container_width=True):
+    if st.button("Load / Reset Case", width="stretch"):
         load_preset(selected_preset)
         st.rerun()
 
@@ -356,7 +356,7 @@ with tab_a:
 
             add_da1, add_da2 = st.columns([3, 1.2])
             new_dt_alt = add_da1.text_input("New DT Alt", placeholder="Add Decision Tree row...", label_visibility="collapsed")
-            if add_da2.button("➕ Row", key="btn_add_dt_alt", use_container_width=True):
+            if add_da2.button("➕ Row", key="btn_add_dt_alt", width="stretch"):
                 add_dt_alternative(new_dt_alt)
                 st.rerun()
 
@@ -374,7 +374,7 @@ with tab_a:
 
             add_ds1, add_ds2 = st.columns([3, 1.2])
             new_dt_scen = add_ds1.text_input("New Scenario", placeholder="Add Scenario column...", label_visibility="collapsed")
-            if add_ds2.button("➕ Col", key="btn_add_dt_scen", use_container_width=True):
+            if add_ds2.button("➕ Col", key="btn_add_dt_scen", width="stretch"):
                 add_dt_scenario(new_dt_scen)
                 st.rerun()
 
@@ -413,7 +413,7 @@ with tab_a:
             if not st.session_state.sync_alts:
                 add_ma1, add_ma2 = st.columns([3, 1.2])
                 new_mcda_alt = add_ma1.text_input("New TOPSIS Alt", placeholder="Add TOPSIS row...", label_visibility="collapsed")
-                if add_ma2.button("➕ Row", key="btn_add_mcda_alt", use_container_width=True):
+                if add_ma2.button("➕ Row", key="btn_add_mcda_alt", width="stretch"):
                     add_mcda_alternative(new_mcda_alt)
                     st.rerun()
             else:
@@ -445,7 +445,7 @@ with tab_a:
             add_cr1, add_cr2, add_cr3 = st.columns([2.5, 1.5, 1.2])
             new_crit_input = add_cr1.text_input("New Criterion", placeholder="Add Criterion...", label_visibility="collapsed")
             new_crit_type = add_cr2.selectbox("New Type", ["Cost", "Benefit"], label_visibility="collapsed")
-            if add_cr3.button("➕ Col", key="btn_add_crit", use_container_width=True):
+            if add_cr3.button("➕ Col", key="btn_add_crit", width="stretch"):
                 add_criterion(new_crit_input, new_crit_type)
                 st.rerun()
 
@@ -511,7 +511,7 @@ with tab_b:
             df_dt_edit,
             disabled=["Alternative"],
             hide_index=True,
-            use_container_width=True,
+            width="stretch",
             key=dt_schema_key,
         )
 
@@ -536,7 +536,7 @@ with tab_b:
         )
         edited_ahp = st.data_editor(
             df_ahp_input,
-            use_container_width=True,
+            width="stretch",
             key=ahp_schema_key,
         )
 
@@ -567,7 +567,7 @@ with tab_b:
             df_topsis_input,
             disabled=["Alternative"],
             hide_index=True,
-            use_container_width=True,
+            width="stretch",
             key=topsis_schema_key,
         )
         st.session_state.topsis_matrix = edited_topsis[col_labels].to_numpy(dtype=float)
@@ -644,7 +644,7 @@ with tab_c:
         st.subheader("1. Decision Tree Calculations (EV & Net Gain)")
         if dt_probs_valid:
             st.latex(r"EV_i = \sum_{j=1}^{k} P_j \times \text{Payoff}_{ij}, \qquad \text{Net Gain}_i = EV_i - \text{Option Cost}_i")
-            st.dataframe(dt_output["results_df"].style.format(precision=3), use_container_width=True, hide_index=True)
+            st.dataframe(dt_output["results_df"].style.format(precision=3), width="stretch", hide_index=True)
         else:
             st.error("❌ Decision Tree calculation blocked: invalid probabilities. See Tab B for details.")
             if dt_output.get("probs_error"):
@@ -878,7 +878,7 @@ with tab_c:
                     plot_bgcolor="white",
                 )
 
-                st.plotly_chart(fig_tree, use_container_width=True)
+                st.plotly_chart(fig_tree, width="stretch")
 
     if use_ahp:
         st.divider()
@@ -886,12 +886,12 @@ with tab_c:
         c_left, c_right = st.columns([1.4, 1])
         with c_left:
             st.markdown("**Column-Normalized Pairwise Matrix**")
-            st.dataframe(ahp_output["normalized_df"].style.format("{:.4f}"), use_container_width=True)
+            st.dataframe(ahp_output["normalized_df"].style.format("{:.4f}"), width="stretch")
         with c_right:
             st.markdown("**Derived Priority Weights**")
             st.dataframe(
                 ahp_output["weights_df"].style.format({"Weight": "{:.4f}", "Weight (%)": "{:.2f}%"}),
-                use_container_width=True,
+                width="stretch",
                 hide_index=True,
             )
 
@@ -919,13 +919,13 @@ with tab_c:
             t1, t2 = st.columns(2)
             with t1:
                 st.markdown("**Step 1: Vector-Normalized Matrix (R)**")
-                st.dataframe(topsis_output["normalized_df"].style.format("{:.4f}"), use_container_width=True)
+                st.dataframe(topsis_output["normalized_df"].style.format("{:.4f}"), width="stretch")
             with t2:
                 st.markdown("**Step 2: Weighted Normalized Matrix (V = W × R)**")
-                st.dataframe(topsis_output["weighted_df"].style.format("{:.4f}"), use_container_width=True)
+                st.dataframe(topsis_output["weighted_df"].style.format("{:.4f}"), width="stretch")
 
             st.markdown("**Step 3: Ideal Best (V+) and Ideal Worst (V-) Reference Solutions**")
-            st.dataframe(topsis_output["ideals_df"].style.format("{:.4f}"), use_container_width=True)
+            st.dataframe(topsis_output["ideals_df"].style.format("{:.4f}"), width="stretch")
 
             st.markdown("**Step 4 & 5: Euclidean Distances (S+, S-) & Closeness Coefficient (Ci)**")
             st.dataframe(
@@ -934,7 +934,7 @@ with tab_c:
                     "S- (Dist to Ideal Worst)": "{:.4f}",
                     "TOPSIS Score (Ci)": "{:.4f}",
                 }),
-                use_container_width=True,
+                width="stretch",
                 hide_index=True,
             )
 
@@ -988,7 +988,7 @@ with tab_d:
             if dt_probs_valid and not dt_output["results_df"].empty:
                 st.dataframe(
                     dt_output["results_df"][["Alternative", "Option Cost", "Expected Value (EV)", "Net Gain (EV - Cost)", "Rank"]],
-                    use_container_width=True,
+                    width="stretch",
                     hide_index=True,
                 )
             else:
@@ -1001,7 +1001,7 @@ with tab_d:
             elif not topsis_output["results_df"].empty:
                 st.dataframe(
                     topsis_output["results_df"][["Alternative", "TOPSIS Score (Ci)", "Rank"]],
-                    use_container_width=True,
+                    width="stretch",
                     hide_index=True,
                 )
             else:
@@ -1021,7 +1021,7 @@ with tab_d:
                 text_auto=".2f",
             )
             fig_dt.add_hline(y=0, line_dash="dash", line_color="gray")
-            st.plotly_chart(fig_dt, use_container_width=True)
+            st.plotly_chart(fig_dt, width="stretch")
         elif use_dt:
             st.info("Decision Tree chart not available: invalid probabilities.")
 
@@ -1035,7 +1035,7 @@ with tab_d:
                 title="TOPSIS Closeness Coefficient (Ci)",
                 text_auto=".3f",
             )
-            st.plotly_chart(fig_t, use_container_width=True)
+            st.plotly_chart(fig_t, width="stretch")
         elif use_topsis:
             st.info("TOPSIS chart not available: check input data or AHP consistency.")
 
