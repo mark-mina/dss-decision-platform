@@ -1,6 +1,10 @@
 # DSS Decision Platform
 
+**[🚀 Live Demo](https://dss-decision-platform.streamlit.app/)**
+
 An interactive Decision Support System (DSS) built with Streamlit that combines probabilistic financial analysis (Decision Tree) with deterministic multi-criteria decision analysis (AHP + TOPSIS). AHP derives criteria weights from pairwise comparisons; TOPSIS uses those weights to rank alternatives by proximity to an ideal solution. When AHP is inconsistent (CR ≥ 0.10), TOPSIS falls back to equal weights while suppressing only the AHP-integrated recommendation — ordinary equal-weight TOPSIS results remain available. The platform supports structured problem definition, synchronized data entry, step-by-step mathematical verification, and automated cross-technique recommendations.
+
+**Deployment:** The application is publicly hosted on [Streamlit Community Cloud](https://streamlit.io/cloud).
 
 ---
 
