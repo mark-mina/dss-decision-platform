@@ -133,6 +133,24 @@ def handle_sync_toggle():
         sync_topsis_to_dt()
 
 
+@st.fragment
+def render_do_nothing_controls():
+    """Isolated fragment so toggling 'Do Nothing' updates only this row without refreshing the whole page."""
+    dn_c1, dn_c2 = st.columns([1.6, 1])
+    dn_c1.checkbox(
+        "Include 'Do Nothing' Baseline Branch",
+        key="include_do_nothing",
+        help="Adds a direct 'Do Nothing' option from the decision node (Cost = 0). Automatically wins if all active options have negative Net Gain.",
+    )
+    dn_c2.number_input(
+        f"Do Nothing Net ({st.session_state.currency_unit})",
+        key="do_nothing_payoff",
+        step=1.0,
+        disabled=not st.session_state.include_do_nothing,
+        label_visibility="collapsed",
+    )
+
+
 def add_dt_alternative(name: str):
     label = name.strip() or f"DT Option {len(st.session_state.dt_alternatives) + 1}"
     st.session_state.dt_alternatives.append(label)
@@ -306,19 +324,7 @@ with tab_a:
             st.subheader("🌳 1. Decision Tree Structure")
             st.caption("Customize Decision Tree rows (alternatives) and columns (states of nature).")
 
-            dn_c1, dn_c2 = st.columns([1.6, 1])
-            st.session_state.include_do_nothing = dn_c1.checkbox(
-                "Include 'Do Nothing' Baseline Branch",
-                value=st.session_state.include_do_nothing,
-                help="Adds a direct 'Do Nothing' option from the decision node (Cost = 0). Automatically wins if all active options have negative Net Gain.",
-            )
-            if st.session_state.include_do_nothing:
-                st.session_state.do_nothing_payoff = dn_c2.number_input(
-                    f"Do Nothing Net ({st.session_state.currency_unit})",
-                    value=float(st.session_state.do_nothing_payoff),
-                    step=1.0,
-                    label_visibility="collapsed",
-                )
+            render_do_nothing_controls()
 
             st.markdown("**A. Decision Tree Rows (Alternatives)**")
             for i, alt in enumerate(st.session_state.dt_alternatives):
