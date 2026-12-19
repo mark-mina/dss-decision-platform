@@ -33,14 +33,17 @@ def load_preset(preset_name: str):
         st.session_state.include_do_nothing = True
         st.session_state.do_nothing_payoff = 0.0
 
-        # Decision Tree State
         st.session_state.dt_alternatives = [
             "Dedicated Data Center",
             "Hybrid Cloud (AWS + Edge)",
             "Managed Private Cloud",
         ]
         st.session_state.dt_scenarios = ["High Surge", "Normal Traffic"]
-        st.session_state.dt_probabilities = [0.65, 0.35]
+        st.session_state.dt_probabilities = np.array([
+            [0.65, 0.35],
+            [0.65, 0.35],
+            [0.65, 0.35],
+        ], dtype=float)
         st.session_state.dt_option_costs = [14.0, 9.0, 6.0]
         st.session_state.dt_payoffs = np.array([
             [40.0, 22.0],
@@ -48,7 +51,6 @@ def load_preset(preset_name: str):
             [21.0, 20.0],
         ], dtype=float)
 
-        # AHP & TOPSIS State
         st.session_state.mcda_alternatives = [
             "Dedicated Data Center",
             "Hybrid Cloud (AWS + Edge)",
@@ -73,6 +75,44 @@ def load_preset(preset_name: str):
             [6.0,  28.0, 8.0, 7.0],
         ], dtype=float)
 
+    elif preset_name == "Nada's Bakery (Option-Specific Probs)":
+        st.session_state.company_name = "Nada's Bakery Chain"
+        st.session_state.problem_statement = (
+            "Decide whether to open a new branch, launch an online delivery service, "
+            "or do nothing given different sales probabilities for each option."
+        )
+        st.session_state.currency_unit = "£"
+        st.session_state.sync_alts = True
+        st.session_state.include_do_nothing = True
+        st.session_state.do_nothing_payoff = 0.0
+
+        st.session_state.dt_alternatives = [
+            "Open a new branch",
+            "Launch an online delivery service",
+        ]
+        st.session_state.dt_scenarios = ["High Sales", "Low Sales"]
+        st.session_state.dt_probabilities = np.array([
+            [0.70, 0.30],
+            [0.50, 0.50],
+        ], dtype=float)
+        st.session_state.dt_option_costs = [400000.0, 250000.0]
+        st.session_state.dt_payoffs = np.array([
+            [950000.0, 500000.0],
+            [800000.0, 400000.0],
+        ], dtype=float)
+
+        st.session_state.mcda_alternatives = [
+            "Open a new branch",
+            "Launch an online delivery service",
+        ]
+        st.session_state.criteria = ["Cost (£)", "High Sales Potential", "Low Sales Safety"]
+        st.session_state.criteria_types = ["Cost", "Benefit", "Benefit"]
+        st.session_state.ahp_matrix = np.ones((3, 3), dtype=float)
+        st.session_state.topsis_matrix = np.array([
+            [400000.0, 950000.0, 500000.0],
+            [250000.0, 800000.0, 400000.0],
+        ], dtype=float)
+
     elif preset_name == "Blank Custom Problem":
         st.session_state.company_name = "New Organization"
         st.session_state.problem_statement = "Define your custom managerial decision problem here."
@@ -83,7 +123,11 @@ def load_preset(preset_name: str):
 
         st.session_state.dt_alternatives = ["Option A", "Option B", "Option C"]
         st.session_state.dt_scenarios = ["High Demand", "Normal Demand"]
-        st.session_state.dt_probabilities = [0.50, 0.50]
+        st.session_state.dt_probabilities = np.array([
+            [0.50, 0.50],
+            [0.50, 0.50],
+            [0.50, 0.50],
+        ], dtype=float)
         st.session_state.dt_option_costs = [10.0, 15.0, 8.0]
         st.session_state.dt_payoffs = np.array([
             [30.0, 12.0],
@@ -111,7 +155,6 @@ if "initialized" not in st.session_state:
 # INDEPENDENT STRUCTURE HELPER FUNCTIONS
 # ==============================================================================
 def sync_topsis_to_dt():
-    """Force TOPSIS alternative rows and matrix dimensions to match Decision Tree rows."""
     dt_alts = list(st.session_state.dt_alternatives)
     n_dt = len(dt_alts)
     n_crit = len(st.session_state.criteria)
@@ -128,14 +171,12 @@ def sync_topsis_to_dt():
 
 
 def handle_sync_toggle():
-    """Callback executed cleanly before render when sync toggle is clicked."""
     if st.session_state.sync_alts:
         sync_topsis_to_dt()
 
 
 @st.fragment
 def render_do_nothing_controls():
-    """Isolated fragment so toggling 'Do Nothing' updates only this row without refreshing the whole page."""
     dn_c1, dn_c2 = st.columns([1.6, 1])
     dn_c1.checkbox(
         "Include 'Do Nothing' Baseline Branch",
@@ -157,6 +198,13 @@ def add_dt_alternative(name: str):
     st.session_state.dt_option_costs.append(10.0)
     num_scen = len(st.session_state.dt_scenarios)
     st.session_state.dt_payoffs = np.vstack([st.session_state.dt_payoffs, np.full((1, num_scen), 20.0)])
+
+    probs_mat = np.asarray(st.session_state.dt_probabilities, dtype=float)
+    if probs_mat.ndim == 1:
+        probs_mat = np.tile(probs_mat, (len(st.session_state.dt_alternatives) - 1, 1))
+    new_prob_row = np.full((1, num_scen), 1.0 / max(num_scen, 1))
+    st.session_state.dt_probabilities = np.vstack([probs_mat, new_prob_row])
+
     if st.session_state.sync_alts:
         st.session_state.mcda_alternatives.append(label)
         num_crit = len(st.session_state.criteria)
@@ -170,6 +218,7 @@ def remove_dt_alternative(idx: int):
     st.session_state.dt_alternatives.pop(idx)
     st.session_state.dt_option_costs.pop(idx)
     st.session_state.dt_payoffs = np.delete(st.session_state.dt_payoffs, idx, axis=0)
+    st.session_state.dt_probabilities = np.delete(st.session_state.dt_probabilities, idx, axis=0)
     if st.session_state.sync_alts and idx < len(st.session_state.mcda_alternatives):
         st.session_state.mcda_alternatives.pop(idx)
         st.session_state.topsis_matrix = np.delete(st.session_state.topsis_matrix, idx, axis=0)
@@ -178,8 +227,11 @@ def remove_dt_alternative(idx: int):
 def add_dt_scenario(name: str):
     label = name.strip() or f"Scenario {len(st.session_state.dt_scenarios) + 1}"
     st.session_state.dt_scenarios.append(label)
-    st.session_state.dt_probabilities.append(0.0)
     m = len(st.session_state.dt_alternatives)
+    probs_mat = np.asarray(st.session_state.dt_probabilities, dtype=float)
+    if probs_mat.ndim == 1:
+        probs_mat = np.tile(probs_mat, (m, 1))
+    st.session_state.dt_probabilities = np.hstack([probs_mat, np.zeros((m, 1))])
     st.session_state.dt_payoffs = np.hstack([st.session_state.dt_payoffs, np.full((m, 1), 15.0)])
 
 
@@ -188,7 +240,7 @@ def remove_dt_scenario(idx: int):
         st.warning("At least 1 scenario is required.")
         return
     st.session_state.dt_scenarios.pop(idx)
-    st.session_state.dt_probabilities.pop(idx)
+    st.session_state.dt_probabilities = np.delete(st.session_state.dt_probabilities, idx, axis=1)
     st.session_state.dt_payoffs = np.delete(st.session_state.dt_payoffs, idx, axis=1)
 
 
@@ -202,6 +254,9 @@ def add_mcda_alternative(name: str):
         st.session_state.dt_option_costs.append(10.0)
         num_scen = len(st.session_state.dt_scenarios)
         st.session_state.dt_payoffs = np.vstack([st.session_state.dt_payoffs, np.full((1, num_scen), 20.0)])
+        probs_mat = np.asarray(st.session_state.dt_probabilities, dtype=float)
+        new_prob_row = np.full((1, num_scen), 1.0 / max(num_scen, 1))
+        st.session_state.dt_probabilities = np.vstack([probs_mat, new_prob_row])
 
 
 def remove_mcda_alternative(idx: int):
@@ -214,6 +269,7 @@ def remove_mcda_alternative(idx: int):
         st.session_state.dt_alternatives.pop(idx)
         st.session_state.dt_option_costs.pop(idx)
         st.session_state.dt_payoffs = np.delete(st.session_state.dt_payoffs, idx, axis=0)
+        st.session_state.dt_probabilities = np.delete(st.session_state.dt_probabilities, idx, axis=0)
 
 
 def add_criterion(name: str, c_type: str):
@@ -251,6 +307,7 @@ with st.sidebar:
         "Case Study / Template",
         [
             "PayFlow (Default Project Case)",
+            "Nada's Bakery (Option-Specific Probs)",
             "Blank Custom Problem",
         ],
         index=0,
@@ -308,7 +365,7 @@ with tab_a:
         )
     with col2:
         st.session_state.currency_unit = st.text_input(
-            "Financial Unit (e.g., $M, M EGP)", value=st.session_state.currency_unit
+            "Financial Unit (e.g., $M, £, M EGP)", value=st.session_state.currency_unit
         )
         st.metric("Decision Tree Alternatives", len(st.session_state.dt_alternatives))
         st.metric("AHP / TOPSIS Criteria", len(st.session_state.criteria))
@@ -316,9 +373,6 @@ with tab_a:
     st.divider()
     box_dt, box_mcda = st.columns(2)
 
-    # --------------------------------------------------------------------------
-    # CARD 1: DECISION TREE STRUCTURE
-    # --------------------------------------------------------------------------
     with box_dt:
         with st.container(border=True):
             st.subheader("🌳 1. Decision Tree Structure")
@@ -378,9 +432,6 @@ with tab_a:
                 add_dt_scenario(new_dt_scen)
                 st.rerun()
 
-    # --------------------------------------------------------------------------
-    # CARD 2: AHP & TOPSIS STRUCTURE
-    # --------------------------------------------------------------------------
     with box_mcda:
         with st.container(border=True):
             st.subheader("⚖️ 2. AHP & TOPSIS Structure")
@@ -463,46 +514,20 @@ with tab_b:
 
     dt_probs_valid = True
     if use_dt:
-        st.subheader("1. Decision Tree Inputs (Option Costs, Scenarios & Payoffs)")
-        prob_cols = st.columns(len(st.session_state.dt_scenarios))
-        for s_idx, s_name in enumerate(st.session_state.dt_scenarios):
-            with prob_cols[s_idx]:
-                updated_prob = st.number_input(
-                    f"Probability: {s_name}",
-                    min_value=0.0,
-                    max_value=1.0,
-                    value=float(st.session_state.dt_probabilities[s_idx]),
-                    step=0.05,
-                    key=f"dt_prob_{s_idx}",
-                )
-                st.session_state.dt_probabilities[s_idx] = updated_prob
+        st.subheader("1. Decision Tree Inputs (Option Cost, Per-Option Probabilities & Payoffs)")
+        st.caption("Enter the probabilities and payoffs for **each option independently**. Every row's probabilities must sum to 1.00.")
 
-        # Validate probabilities: finite, in [0,1], sum to 1
-        probs = st.session_state.dt_probabilities
-        prob_errors = []
-        if any(not np.isfinite(p) for p in probs):
-            prob_errors.append("Probabilities must be finite numbers (no NaN or infinity).")
-        if any(p < 0 for p in probs):
-            prob_errors.append("Probabilities cannot be negative.")
-        if any(p > 1 for p in probs):
-            prob_errors.append("Probabilities cannot exceed 1.0.")
-        prob_total = sum(probs)
-        if not np.isclose(prob_total, 1.0, atol=1e-4):
-            prob_errors.append(f"Probabilities must sum to 1.00 (current sum: {prob_total:.4f}).")
-
-        if prob_errors:
-            for err in prob_errors:
-                st.error(f"❌ {err}")
-            st.info("Fix probabilities above to enable Decision Tree calculation.")
-            dt_probs_valid = False
-        else:
-            st.success(f"✅ Scenario probabilities sum to **{prob_total:.2f}**.")
-            dt_probs_valid = True
+        probs_mat = np.asarray(st.session_state.dt_probabilities, dtype=float)
+        if probs_mat.ndim == 1:
+            probs_mat = np.tile(probs_mat, (len(st.session_state.dt_alternatives), 1))
+            st.session_state.dt_probabilities = probs_mat
 
         dt_input_dict = {
             "Alternative": st.session_state.dt_alternatives,
             f"Option Cost ({st.session_state.currency_unit})": st.session_state.dt_option_costs,
         }
+        for s_idx, s_name in enumerate(st.session_state.dt_scenarios):
+            dt_input_dict[f"Prob: {s_name}"] = probs_mat[:, s_idx]
         for s_idx, s_name in enumerate(st.session_state.dt_scenarios):
             dt_input_dict[f"Payoff: {s_name} ({st.session_state.currency_unit})"] = st.session_state.dt_payoffs[:, s_idx]
 
@@ -517,8 +542,35 @@ with tab_b:
 
         st.session_state.dt_option_costs = edited_dt[f"Option Cost ({st.session_state.currency_unit})"].astype(float).tolist()
         for s_idx, s_name in enumerate(st.session_state.dt_scenarios):
+            st.session_state.dt_probabilities[:, s_idx] = edited_dt[f"Prob: {s_name}"].astype(float).values
+        for s_idx, s_name in enumerate(st.session_state.dt_scenarios):
             col_label = f"Payoff: {s_name} ({st.session_state.currency_unit})"
             st.session_state.dt_payoffs[:, s_idx] = edited_dt[col_label].astype(float).values
+
+        # Validate every option's probability row independently
+        prob_errors = []
+        p_check = st.session_state.dt_probabilities
+        if not np.all(np.isfinite(p_check)):
+            prob_errors.append("Probabilities must be finite numbers (no NaN or infinity).")
+        if np.any(p_check < 0):
+            prob_errors.append("Probabilities cannot be negative.")
+        if np.any(p_check > 1):
+            prob_errors.append("Probabilities cannot exceed 1.0.")
+        for i, alt_name in enumerate(st.session_state.dt_alternatives):
+            row_sum = float(np.sum(p_check[i]))
+            if not np.isclose(row_sum, 1.0, atol=1e-4):
+                prob_errors.append(
+                    f"Probabilities for **{alt_name}** must sum to 1.00 (current sum: {row_sum:.4f})."
+                )
+
+        if prob_errors:
+            for err in prob_errors:
+                st.error(f"❌ {err}")
+            st.info("Fix probabilities above to enable Decision Tree calculation.")
+            dt_probs_valid = False
+        else:
+            st.success("✅ All option probability rows sum to **1.00**.")
+            dt_probs_valid = True
 
         st.divider()
 
@@ -589,7 +641,7 @@ if use_dt and dt_probs_valid:
 else:
     dt_output = {
         "results_df": pd.DataFrame(),
-        "prob_sum": sum(st.session_state.dt_probabilities),
+        "prob_sum": 0.0,
         "is_valid_prob": dt_probs_valid if use_dt else True,
         "probs_error": "Probabilities invalid" if use_dt and not dt_probs_valid else None,
         "best_alternative": None,
@@ -643,14 +695,13 @@ with tab_c:
     if use_dt:
         st.subheader("1. Decision Tree Calculations (EV & Net Gain)")
         if dt_probs_valid:
-            st.latex(r"EV_i = \sum_{j=1}^{k} P_j \times \text{Payoff}_{ij}, \qquad \text{Net Gain}_i = EV_i - \text{Option Cost}_i")
+            st.latex(r"EV_i = \sum_{j=1}^{k} P_{ij} \times \text{Payoff}_{ij}, \qquad \text{Net Gain}_i = EV_i - \text{Option Cost}_i")
             st.dataframe(dt_output["results_df"].style.format(precision=3), width="stretch", hide_index=True)
         else:
             st.error("❌ Decision Tree calculation blocked: invalid probabilities. See Tab B for details.")
             if dt_output.get("probs_error"):
                 st.caption(f"Reason: {dt_output['probs_error']}")
 
-        # Interactive Plotly Decision Tree Diagram (Content-Aware Dynamic Sizing & Zero Overlap)
         if dt_probs_valid and not dt_output["results_df"].empty:
             with st.expander("🌳 View Visual Decision Tree Diagram", expanded=True):
                 fig_tree = go.Figure()
@@ -659,7 +710,6 @@ with tab_c:
                 n_scens = len(st.session_state.dt_scenarios)
                 has_dn = st.session_state.include_do_nothing
 
-                # 1. Measure longest labels dynamically so horizontal segments auto-stretch to fit text
                 alt_top_labels = []
                 alt_sub_labels = []
                 max_alt_chars = 18
@@ -673,11 +723,16 @@ with tab_c:
                     alt_sub_labels.append(sub_txt)
                     max_alt_chars = max(max_alt_chars, len(top_txt), len(sub_txt))
 
-                scen_labels = [
-                    f"{scen} (P = {st.session_state.dt_probabilities[j]:.2f})"
-                    for j, scen in enumerate(st.session_state.dt_scenarios)
+                all_scen_labels = [
+                    [
+                        f"{scen} (P = {st.session_state.dt_probabilities[i, j]:.2f})"
+                        for j, scen in enumerate(st.session_state.dt_scenarios)
+                    ]
+                    for i in range(n_alts)
                 ]
-                max_scen_chars = max([len(s) for s in scen_labels] + [16])
+                max_scen_chars = max(
+                    [len(s) for row in all_scen_labels for s in row] + [16]
+                )
 
                 max_payoff_chars = max(
                     [
@@ -699,7 +754,6 @@ with tab_c:
                 x_leaf = x_elbow_2 + scen_flat_width + 0.35
                 x_max_bound = x_leaf + payoff_box_width + 0.6
 
-                # 2. Compute generous vertical spacing based on number of scenarios & alternatives
                 leaf_step = 1.45
                 alt_gap = 1.25
 
@@ -717,7 +771,6 @@ with tab_c:
                 all_y = alt_y_positions + ([dn_y] if has_dn else [])
                 root_y = float(np.mean(all_y)) if all_y else 0.0
 
-                # 3. Draw Branches & Non-Overlapping Horizontal Labels
                 for i, alt in enumerate(st.session_state.dt_alternatives):
                     is_winner = alt == dt_output["best_alternative"]
                     branch_color = "#ff7f0e" if is_winner else "#64748b"
@@ -747,7 +800,7 @@ with tab_c:
                     )
 
                     scen_label_x = (x_elbow_2 + x_leaf) / 2
-                    for j, scen_txt in enumerate(scen_labels):
+                    for j, scen_txt in enumerate(all_scen_labels[i]):
                         payoff = st.session_state.dt_payoffs[i, j]
                         ly = leaf_y_positions[i][j]
 
@@ -782,7 +835,6 @@ with tab_c:
                             font=dict(size=11, color="#0f172a"),
                         )
 
-                # 4. Optional 'Do Nothing' Baseline Branch
                 if has_dn:
                     dn_winner = dt_output["best_alternative"] == "Do Nothing"
                     dn_val = st.session_state.do_nothing_payoff
@@ -817,7 +869,6 @@ with tab_c:
                         font=dict(size=11, color="#d96500" if dn_winner else "#0f172a"),
                     )
 
-                # 5. Draw Decision Node (Box with centered text + clean dynamic hover) & Chance Nodes
                 fig_tree.add_annotation(
                     x=x_root,
                     y=root_y,
@@ -1068,12 +1119,12 @@ with tab_d:
                 weight_note = "equal weights (AHP inconsistent, CR ≥ 0.10)"
             else:
                 weight_note = "equal weights (AHP not used)"
+
             st.info(
                 f"**Why Do the Two Techniques Recommend Different Alternatives?**\n\n"
                 f"* **Decision Tree Recommends `{dt_winner}` (Net Gain: {dt_output['best_net_gain']:.2f} {st.session_state.currency_unit}):** "
-                f"Decision Tree evaluates **probabilistic financial risk** across weighted future states of nature "
-                f"({', '.join([f'{s} (P={p:.2f})' for s, p in zip(st.session_state.dt_scenarios, st.session_state.dt_probabilities)])}). "
-                f"`{dt_winner}` generates superior expected monetary payoff under high-probability scenarios, outweighing its initial option cost.\n"
+                f"Decision Tree evaluates **probabilistic financial risk** using each option's own scenario probabilities. "
+                f"`{dt_winner}` generates superior expected monetary payoff under its probability profile, outweighing its initial option cost.\n"
                 f"* **TOPSIS Recommends `{topsis_winner}` (TOPSIS Score: {topsis_output['best_score']:.3f}):** "
                 f"TOPSIS evaluates **deterministic multi-criteria balance** weighted by {weight_note} "
                 f"({', '.join([f'{c}: {w*100:.1f}%' for c, w in zip(st.session_state.criteria, active_weights)])}). "
